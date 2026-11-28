@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B0F14" id="themeColorMeta" />
+  <title>GYM BUDDY — Your Everyday Training Partner</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#dashboard" data-page="dashboard" aria-label="Gym Buddy home">
+        <span class="brand-mark" aria-hidden="true">GB</span>
+        <span><strong>GYM BUDDY</strong><small>YOUR EVERYDAY TRAINING PARTNER</small></span>
+      </a>
+      <div class="nav-label">MENU</div>
+      <nav class="side-nav" aria-label="Main navigation">
+        <a href="#dashboard" data-page="dashboard" class="nav-link active"><span class="nav-icon">⌂</span> Overview</a>
+        <a href="#workouts" data-page="workouts" class="nav-link"><span class="nav-icon">▤</span> Workouts <span
+            class="nav-count"></span></a>
+        <a href="#tutorials" data-page="tutorials" class="nav-link" title="Open the exercise dictionary"><span
+            class="nav-icon" aria-hidden="true">📖</span> Tutorials</a>
+        <a href="#progress" data-page="progress" class="nav-link"><span class="nav-icon">↗</span> Progress</a>
+        <a href="#timer" data-page="timer" class="nav-link"><span class="nav-icon">◷</span> Timer</a>
+        <a href="#coach" data-page="coach" class="nav-link"><span class="nav-icon">✳</span> Coach <span
+            class="live-dot"></span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="buddy-card">
+          <div class="buddy-orbit">✦</div>
+          <strong>Small steps. Real progress.</strong>
+          <p>You don't need to be perfect. You just need to begin.</p>
+          <button class="text-button" data-go="workouts">Find a workout <span>↗</span></button>
+        </div>
+        <div class="profile-mini">
+          <div class="avatar">Y</div>
+          <div class="profile-mini-meta">
+            <strong>Your fitness journey</strong>
+            <small id="profileLevelText">Beginner · Chosen by you</small>
+          </div>
+          <span class="profile-dots">•••</span>
+        </div>
+        <button class="secondary-button full-width compact-plan" id="updateSetup" type="button">Adjust setup</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
+        <div class="breadcrumb"><span>YOUR SPACE</span><b>/</b><strong id="pageCrumb">Overview</strong></div>
+        <div class="topbar-right"><span class="today-chip"><span class="green-dot"></span> Your pace, your
+            progress</span><button class="icon-button theme-toggle" id="themeToggle" type="button"
+            aria-label="Switch to light mode" aria-pressed="false" title="Switch to light mode"><span
+              aria-hidden="true">☀</span></button><label class="navigation-layout-control" for="navigationLayout"><span>Navigation</span><select id="navigationLayout" aria-label="Choose navigation layout"><option value="sidebar">Sidebar</option><option value="top">Top navigation</option></select></label><button class="icon-button" id="helpButton" title="Quick tips"
+            aria-label="Quick tips">?</button></div>
+      </header>
+
+      <section class="page active" id="page-dashboard">
+        <div class="welcome-row">
+          <div>
+            <p class="eyebrow">WELCOME <span class="eyebrow-line"></span> LET'S GET STARTED</p>
+            <h1>Welcome back.</h1>
+            <p class="subheading">A steady rhythm starts with one session at a time.</p>
+          </div>
+          <div class="mode-switch" role="group" aria-label="Workout location"><button class="mode-option selected"
+              data-mode="home">⌂ <span>At home</span></button><button class="mode-option" data-mode="gym">▦ <span>At the
+                gym</span></button></div>
+        </div>
+        <section class="hero-card dashboard-plan-card" aria-labelledby="heroTitle">
+          <div class="hero-copy dashboard-plan-copy">
+            <p class="eyebrow">YOUR PLAN · YOUR PACE</p>
+            <h2 id="heroTitle">Build your foundation.</h2>
+            <p id="heroText">A steady, beginner-friendly plan to help you build confidence and consistency.</p>
+            <div class="hero-meta dashboard-plan-meta">
+              <span id="heroLevelBadge">♧ Beginner</span>
+              <span id="heroEquipment">⌂ No equipment</span>
+            </div>
+            <div class="dashboard-focus">
+              <span class="dashboard-focus-label">CHOOSE YOUR FOCUS</span>
+              <div class="plan-focus-group dashboard-plan-focus-group" role="group" aria-label="Workout focus">
+                <button class="plan-focus active" type="button" data-plan-focus="balanced" aria-pressed="true">Balanced</button>
+                <button class="plan-focus" type="button" data-plan-focus="cardio" aria-pressed="false">Cardio</button>
+                <button class="plan-focus" type="button" data-plan-focus="strength" aria-pressed="false">Strength</button>
+                <button class="plan-focus" type="button" data-plan-focus="mobility" aria-pressed="false">Mobility</button>
+              </div>
+            </div>
+            <div class="dashboard-plan-actions">
+              <button class="primary-button" id="dashboardPlanLink" type="button" data-go="beginner">Explore your plan <span aria-hidden="true">↗</span></button>
+              <button class="quiet-link" data-open-setup="true" type="button">Adjust your plan <span>↗</span></button>
+            </div>
+          </div>
+          <div class="hero-art dashboard-plan-art" aria-hidden="true">
+            <div class="dashboard-plan-orbit"><span>✦</span></div>
+            <div class="dashboard-plan-art-copy">
+              <span>SMALL STEPS</span>
+              <strong>Real progress.</strong>
+            </div>
+          </div>
+        </section>
+        <div id="dailyPlan" hidden aria-hidden="true"></div>
+
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">YOUR WEEK</p>
+            <h2>Your activity</h2>
+          </div><button class="quiet-link" data-go="progress">See progress <span>↗</span></button>
+        </div>
+        <div class="stats-grid">
+          <article class="stat-card">
+            <div class="stat-top"><span class="stat-icon mint">✓</span><span class="stat-caption">THIS WEEK</span></div>
+            <strong class="stat-number" id="statSessions">0 <small>/ 3</small></strong>
+            <p>Workouts completed</p>
+            <div class="mini-progress"><span id="sessionBar"></span></div><small class="stat-foot">Every session
+              counts</small>
+          </article>
+          <article class="stat-card">
+            <div class="stat-top"><span class="stat-icon peach">◷</span><span class="stat-caption">ALL-TIME MINUTES</span>
+            </div><strong class="stat-number" id="statMinutes">0 <small>min</small></strong>
+            <p>Time spent moving</p>
+            <small class="stat-foot">Across all recorded workouts</small>
+          </article>
+          <article class="stat-card">
+            <div class="stat-top"><span class="stat-icon lilac">✦</span><span class="stat-caption">ACTIVITY STREAK</span>
+            </div><strong class="stat-number" id="statStreak">0 <small>days</small></strong>
+            <p>Consecutive days with recorded workouts.</p>
+            <small class="stat-foot">Rest supports progress; streaks count workout days.</small>
+          </article>
+        </div>
+
+        <section class="weekly-summary-card dashboard-chart-card" aria-label="Weekly activity">
+          <div id="weeklyActivityChart" aria-live="polite"></div>
+        </section>
+        <section class="panel dashboard-insight-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">A PATTERN TO NOTICE</p>
+              <h3>Progress insight</h3>
+            </div>
+            <button class="quiet-link" data-go="progress">More insights <span>↗</span></button>
+          </div>
+          <div id="dashboardInsight" aria-live="polite"></div>
+        </section>
+        <p class="safety-note">✦ Listen to your body. Stop if you feel pain, dizziness, or unwell. Ask a qualified
+          professional if you're unsure about an exercise.</p>
+      </section>
+
+      <section class="page" id="page-beginner">
+        <div class="page-intro">
+          <p class="eyebrow" id="beginnerPlanFocus">YOUR START PLAN</p>
+          <h1>Your <em>plan.</em></h1>
+          <p class="subheading">A simple routine built from your setup and goals.</p>
+        </div>
+        <div class="beginner-plan-shell">
+          <div class="beginner-plan-card">
+            <div class="beginner-plan-header">
+              <span class="pill pill-light">START HERE</span>
+              <button class="quiet-link" id="beginnerBackToDashboard" type="button">Back to overview
+                <span>↗</span></button>
+            </div>
+            <h2 id="beginnerPlanTitle">Build your foundation</h2>
+            <p id="beginnerPlanSummary">A short, beginner-friendly session to help you build consistency without
+              pressure.</p>
+            <div class="beginner-meta">
+              <span id="beginnerPlanDuration">20 min</span>
+              <span id="beginnerPlanLevel">Beginner</span>
+              <span id="beginnerPlanLocation">At home</span>
+            </div>
+            <button class="primary-button" id="beginnerStartWorkout" type="button">Start this workout
+              <span>↗</span></button>
+          </div>
+
+          <div class="beginner-plan-steps panel">
+            <p class="eyebrow">WHAT YOU'LL DO</p>
+            <ul id="beginnerPlanSteps"></ul>
+            <div class="plan-guidance"><strong>Session guidance</strong>
+              <p id="beginnerPlanGuidance"></p>
+            </div>
+            <div class="plan-routine"><strong>Weekly routine</strong>
+              <p id="beginnerPlanRoutine"></p>
+            </div>
+          </div>
+        </div>
+        <section class="level-plan panel" aria-live="polite">
+          <div class="level-plan-header">
+            <div>
+              <p class="eyebrow">YOUR TRAINING TRACK</p>
+              <h2>Weekly exercise plan</h2>
+            </div>
+            <div class="level-plan-switch" role="group" aria-label="Choose a training level">
+              <button type="button" data-level-plan="beginner">Beginner</button>
+              <button type="button" data-level-plan="intermediate">Intermediate</button>
+              <button type="button" data-level-plan="professional">Professional</button>
+            </div>
+          </div>
+          <div class="level-plan-stats">
+            <div><strong id="levelPlanPoints">0</strong><span>points</span></div>
+            <div><strong id="levelPlanStreak">0</strong><span>Training Consistency</span></div>
+            <p>Earn 5 points per completed workout day. Consistency counts completed planned workouts; scheduled rest days are not missed.</p>
+          </div>
+          <div class="level-plan-days" id="levelPlanDays"></div>
+          <div class="missed-training-sessions" id="missedTrainingSessions" aria-live="polite"></div>
+          <div class="rescheduled-sessions" id="rescheduledSessions" aria-live="polite"></div>
+        </section>
+      </section>
+
+      <section class="page" id="page-workouts">
+        <div class="page-intro">
+          <p class="eyebrow">MOVE IN A WAY THAT WORKS FOR YOU</p>
+          <h1>Choose your <em>workout.</em></h1>
+          <p class="subheading">Simple sessions for beginners, whether you're in your room or on the gym floor.</p>
+          <button class="secondary-button" data-go="tutorials" type="button" title="Browse exercise tutorials"><span
+              aria-hidden="true">📖</span> Exercise dictionary</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-tabs"><button class="filter-tab active" data-filter="all">All workouts</button><button
+              class="filter-tab" data-filter="home">At home</button><button class="filter-tab" data-filter="gym">At the
+              gym</button></div><label class="search-box"><span>⌕</span><input id="workoutSearch" type="search"
+              placeholder="Find a workout..." /></label>
+        </div>
+        <div id="workoutGrid" class="workout-grid"></div>
+        <div class="tip-banner"><span class="tip-icon">✦</span>
+          <div><strong>New to working out?</strong>
+            <p>Start with 10–20 minutes, take breaks whenever you need, and focus on learning the movement before adding
+              intensity.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-tutorials">
+        <div class="page-intro">
+          <p class="eyebrow">LEARN THE MOVEMENT</p>
+          <h1>Form first. <em>Always.</em></h1>
+          <p class="subheading">Beginner-friendly guides to common exercises, with cues you can remember.</p>
+        </div>
+        <div class="tutorial-layout">
+          <div class="tutorial-feature" id="tutorialFeature"></div>
+          <div class="tutorial-side">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">EXERCISE LIBRARY</p>
+                <h3>Learn one at a time</h3>
+              </div>
+              <button class="quiet-link tutorial-learn-more" id="openTutorialLibrary" type="button"
+                title="Browse all exercise tutorials" aria-label="Browse all exercise tutorials">
+                <span aria-hidden="true">📖</span> Learn more
+              </button>
+            </div>
+            <div id="tutorialPreviewList" class="tutorial-list"></div>
+          </div>
+        </div>
+        <p class="safety-note">Tutorials are educational, not a substitute for in-person coaching. Use a comfortable
+          range of motion and stop if something hurts.</p>
+      </section>
+
+      <section class="page" id="page-progress">
+        <div class="page-intro">
+          <p class="eyebrow">YOUR JOURNEY, NOT A RACE</p>
+          <h1>Progress looks <em>different on everyone.</em></h1>
+          <p class="subheading">Track the habits you're building. You can update your log after each session.</p>
+        </div>
+        <div class="weekly-summary-card" id="weeklySummary" aria-live="polite"></div>
+        <section class="panel fitness-assessment-panel" aria-labelledby="fitnessAssessmentHeading">
+          <div class="panel-heading fitness-assessment-heading">
+            <div>
+              <p class="eyebrow">A PERSONAL SNAPSHOT</p>
+              <h2 id="fitnessAssessmentHeading">Fitness assessment</h2>
+            </div>
+            <div class="assessment-overall">
+              <strong id="assessmentOverallScore">Not assessed</strong>
+              <span id="assessmentLevelLabel">Complete a self-check</span>
+            </div>
+          </div>
+          <p class="assessment-safety-note">This optional, self-reported guide is not a medical or clinical fitness
+            test. No physical test is required; skip any topic you cannot comfortably assess.</p>
+          <div id="assessmentCategoryScores" class="assessment-category-scores"></div>
+          <div id="assessmentRecommendation" class="assessment-recommendation" hidden></div>
+          <div class="assessment-history-block">
+            <h3>Assessment history</h3>
+            <p id="assessmentHistoryNote">Your results and category changes will appear here after your first
+              assessment.</p>
+            <ol id="assessmentHistoryList" class="assessment-history-list"></ol>
+          </div>
+          <div class="assessment-panel-actions">
+            <button type="button" class="secondary-button" id="openFitnessAssessment">Start fitness assessment</button>
+            <span id="assessmentNextDue" class="assessment-next-due"></span>
+          </div>
+        </section>
+        <div class="progress-overview">
+          <div class="progress-highlight">
+            <div class="progress-highlight-top"><span class="pill pill-light">YOUR ACTIVITY</span><span
+                class="progress-emoji">↗</span></div>
+            <p class="eyebrow">TOTAL WORKOUTS</p><strong id="progressTotal">0</strong>
+            <p>Every workout is a step forward.</p>
+            <div class="progress-highlight-bottom"><span>Minutes moved</span><strong id="progressTime">0 min</strong>
+            </div>
+          </div>
+          <div class="panel goal-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">YOUR CHOICE</p>
+                <h3>Training level</h3>
+              </div><span class="goal-icon">✦</span>
+            </div>
+            <div class="goal-number"><strong id="progressLevelName">Intermediate</strong><span
+                id="progressLevelMeta">Chosen by you · Change any time</span></div>
+            <p id="progressLevelMessage">Workout logs are not a fitness test and will never change your selected plan
+              level automatically.</p>
+            <div id="levelChangeSuggestion" class="level-change-suggestion" aria-live="polite"></div>
+            <button class="secondary-button" data-go="beginner">See your plan <span>↗</span></button>
+          </div>
+          <div class="panel goal-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">A GENTLE GOAL</p>
+                <h3>Weekly movement goal</h3>
+              </div><span class="goal-icon">✦</span>
+            </div>
+            <div class="goal-number"><strong id="goalCount">0</strong><span>of 3 sessions</span></div>
+            <div class="goal-track"><span id="goalBar"></span></div>
+            <p id="goalMessage">Your first session can be a short one. Start wherever you are.</p><button
+              class="secondary-button" data-go="workouts">Choose a workout <span>↗</span></button>
+          </div>
+          <div class="panel goal-panel milestone-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">NEXT MILESTONE</p>
+                <h3>Consistency checkpoint</h3>
+              </div><span class="goal-icon">✦</span>
+            </div>
+            <div class="goal-number"><strong id="milestoneCount">0</strong><span id="milestoneTarget">of 3
+                sessions</span></div>
+            <div class="goal-track"><span id="milestoneBar"></span></div>
+            <p id="milestoneMessage">Start small and let the habit build naturally.</p>
+          </div>
+        </div>
+        <div class="panel achievement-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">SMALL WINS</p>
+              <h3>Achievement tracker</h3>
+            </div>
+            <span class="goal-icon">✦</span>
+          </div>
+          <div id="achievementGrid" class="achievement-grid"></div>
+        </div>
+        <div class="panel insight-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">PATTERNS IN YOUR JOURNEY</p>
+              <h3>Progress insights</h3>
+            </div>
+            <span class="goal-icon">✦</span>
+          </div>
+          <div id="insightGrid" class="insight-grid"></div>
+        </div>
+        <div class="panel performance-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">STRENGTH OVER TIME</p>
+              <h3>Exercise progress</h3>
+            </div>
+            <span class="goal-icon">↗</span>
+          </div>
+          <div id="performanceSnapshot" class="performance-snapshot"></div>
+        </div>
+        <div class="panel habit-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">REMEMBER YOUR RHYTHM</p>
+              <h3>Habit calendar</h3>
+            </div>
+            <span class="goal-icon">✦</span>
+          </div>
+          <p class="habit-summary" id="habitSummary">Your habit is building. Keep it light and consistent.</p>
+          <div id="habitCalendar" class="habit-calendar" aria-label="Workout habit calendar"></div>
+        </div>
+        <div class="section-heading progress-section-heading">
+          <div>
+            <p class="eyebrow">KEEP A RECORD</p>
+            <h2>Workout log</h2>
+          </div><button class="primary-button compact" id="openLog">+ Log a workout</button>
+        </div>
+        <div class="history-tools">
+          <div>
+            <strong>Your workout data stays in this browser.</strong>
+            <p>Export a complete backup, or clear workout details while keeping activity totals, dates, your Training Plan and assessment history.</p>
+          </div>
+          <div class="history-tool-actions">
+            <button type="button" class="secondary-button compact" id="exportHistory">Export complete backup</button>
+            <button type="button" class="history-clear-button" id="clearHistory">Clear workout logs</button>
+          </div>
+        </div>
+        <div class="panel log-panel">
+          <div class="history-filter-toolbar" role="search" aria-label="Search and filter workout history">
+            <label class="history-filter-field history-search-field" for="historySearch">
+              <span>Search workouts</span>
+              <input id="historySearch" type="search" placeholder="Search by workout name" autocomplete="off" />
+            </label>
+            <label class="history-filter-field" for="historyLocationFilter">
+              <span>Location</span>
+              <select id="historyLocationFilter">
+                <option value="all">All locations</option>
+                <option value="home">Home</option>
+                <option value="gym">Gym</option>
+              </select>
+            </label>
+            <label class="history-filter-field" for="historyFeelingFilter">
+              <span>Feeling</span>
+              <select id="historyFeelingFilter">
+                <option value="all">All feelings</option>
+              </select>
+            </label>
+            <label class="history-filter-field" for="historySortOrder">
+              <span>Sort by</span>
+              <select id="historySortOrder">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="longest">Longest duration</option>
+                <option value="shortest">Shortest duration</option>
+              </select>
+            </label>
+            <button type="button" class="secondary-button compact history-filter-reset" id="clearHistoryFilters" data-clear-history-filters hidden>
+              Clear filters
+            </button>
+          </div>
+          <div class="history-no-match" id="historyNoMatch" role="status" aria-live="polite" hidden>
+            <p>No workouts match your search or filters.</p>
+            <button type="button" class="secondary-button compact history-filter-reset" id="clearHistoryFiltersEmpty" data-clear-history-filters>
+              Clear filters
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>WORKOUT</th>
+                  <th>DATE</th>
+                  <th>LOCATION</th>
+                  <th>DURATION</th>
+                  <th>FEELING</th>
+                  <th>EXERCISE DETAILS</th>
+                  <th>ACTION</th>
+                </tr>
+              </thead>
+              <tbody id="logRows"></tbody>
+            </table>
+          </div>
+          <div class="history-cards" id="logCards" role="list" aria-label="Workout history"></div>
+          <div class="empty-state" id="emptyLog"><span>✳</span><strong>Your story starts here.</strong>
+            <p>Log your first workout to see your progress build over time.</p><button class="secondary-button"
+              id="emptyLogButton">Log a workout</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-timer">
+        <div class="page-intro">
+          <p class="eyebrow">FOCUS ON THE NEXT MINUTE</p>
+          <h1>Your workout <em>timer.</em></h1>
+          <p class="subheading">Use it for exercise intervals, rest breaks, stretching, or a quick movement session.</p>
+        </div>
+        <div class="timer-layout">
+          <div class="timer-card">
+            <div class="timer-card-top"><span class="pill pill-light">FOCUS MODE</span><span class="timer-status"
+                id="timerStatus"><i></i> READY WHEN YOU ARE</span></div>
+            <div class="active-workout-duration" id="activeWorkoutDuration" hidden role="timer"
+              aria-label="Total workout duration">
+              <span class="active-workout-duration-label">TOTAL WORKOUT</span>
+              <strong id="activeWorkoutDurationDisplay">00:00</strong>
+            </div>
+            <div class="guided-step-panel" id="guidedStepPanel" hidden aria-live="polite">
+              <p class="guided-workout-name" id="guidedWorkoutName"></p>
+              <span class="guided-step-count" id="guidedStepCount"></span>
+              <h2 id="guidedStepTitle"></h2>
+              <p id="guidedStepDescription"></p>
+              <small id="guidedStepTimerNote"></small>
+            </div>
+            <div class="timer-ring" id="timerRing"><svg viewBox="0 0 260 260" aria-hidden="true">
+                <circle class="timer-track" cx="130" cy="130" r="116"></circle>
+                <circle class="timer-progress" id="timerProgress" cx="130" cy="130" r="116"></circle>
+              </svg>
+              <div class="timer-readout"><strong id="timerDisplay">05:00</strong><span id="timerLabel">REST /
+                  FOCUS</span></div>
+            </div>
+            <div class="timer-presets" id="timerPresets"><button data-seconds="30">30 sec</button><button
+                data-seconds="60">1
+                min</button><button data-seconds="300" class="active">5 min</button><button data-seconds="600">10
+                min</button></div>
+            <div class="custom-timer" id="customTimer">
+              <label for="customTimerMinutes">Choose your workout length</label>
+              <div class="timer-custom-row">
+                <input id="customTimerMinutes" type="number" min="1" max="180" value="20" />
+                <button type="button" class="secondary-button" id="applyCustomTimer">Set</button>
+              </div>
+            </div>
+            <div class="timer-controls"><button class="primary-button" id="timerStart">▶ Start timer</button><button
+                class="secondary-button" id="timerReset">↺ Reset</button></div>
+            <div class="guided-step-controls" id="guidedStepControls" hidden>
+              <button type="button" class="secondary-button" id="guidedStepPrevious">Previous step</button>
+              <button type="button" class="primary-button" id="guidedStepNext">Next step</button>
+            </div>
+            <p class="timer-hint">Take a breath. You only need to focus on what's in front of you.</p>
+          </div>
+          <div class="timer-side">
+            <div class="panel">
+              <p class="eyebrow">TRY THIS RHYTHM</p>
+              <h3>Move, then recover.</h3>
+              <p class="muted">A simple beginner interval to get familiar with work and rest periods.</p>
+              <div class="interval-row"><span class="interval-icon work-icon">↗</span>
+                <div><strong>Move</strong><small>30 seconds · gentle effort</small></div><b>00:30</b>
+              </div>
+              <div class="interval-row"><span class="interval-icon rest-icon">◷</span>
+                <div><strong>Rest</strong><small>60 seconds · catch your breath</small></div><b>01:00</b>
+              </div><button class="secondary-button full-width" id="startInterval">Take 30s rest, then resume workout
+                <span>↗</span></button>
+            </div>
+            <div class="reminder-card"><span>✦</span>
+              <div><strong>Rest is productive.</strong>
+                <p>Pause whenever you need. The goal is to finish feeling okay, not completely exhausted.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-coach">
+        <div class="page-intro">
+          <p class="eyebrow">NO QUESTION IS TOO BASIC</p>
+          <h1>Meet your <em>AI gym buddy.</em></h1>
+          <p class="subheading">Ask for a beginner plan, exercise tips, or ideas for a home or gym session.</p>
+        </div>
+        <div class="recovery-card panel" id="recoveryStatus" aria-live="polite"></div>
+        <div class="chat-layout">
+          <aside class="chat-info">
+            <div class="chat-avatar">✳</div><span class="pill">YOUR SUPPORTIVE SIDEKICK</span>
+            <h2>Let's figure it out, together.</h2>
+            <p>Friendly, practical guidance to help you feel more comfortable getting started.</p>
+            <div class="chat-capabilities">
+              <div><span>✓</span>
+                <p><strong>Exercise guidance</strong><small>Form cues and easier options</small></p>
+              </div>
+              <div><span>✓</span>
+                <p><strong>Home or gym</strong><small>Work with what you have</small></p>
+              </div>
+            </div>
+            <div class="disclaimer">This demo coach gives preset guidance, not medical advice. It is not connected to a
+              live AI service.</div>
+          </aside>
+          <div class="chat-panel">
+            <div class="chat-header">
+              <div class="avatar coach-avatar">✳</div>
+              <div><strong>Flow · your gym buddy</strong><small><span class="green-dot"></span> Here to help you
+                  start</small></div><button id="clearChat" class="icon-button" title="Clear chat">↺</button>
+            </div>
+            <div id="chatMessages" class="chat-messages" aria-live="polite">
+              <div class="message-row">
+                <div class="message-avatar">✳</div>
+                <div class="message assistant-message"><small>FLOW · NOW</small>
+                  <p>Hey! 👋 I'm Flow, your gym buddy. What would you like help with today? There are no silly questions
+                    here.</p>
+                </div>
+              </div>
+            </div>
+            <div class="suggestion-chips"><button>Make me a beginner plan</button><button>Workout at
+                home</button><button>How do I do a squat?</button><button>I'm feeling unmotivated</button></div>
+            <form id="chatForm" class="chat-input-row"><input id="chatInput" autocomplete="off"
+                placeholder="Ask your gym buddy anything..." aria-label="Message your gym buddy" /><button
+                class="send-button" type="submit" aria-label="Send message">↑</button></form>
+            <p class="chat-footnote">Friendly demo responses · Not medical advice</p>
+          </div>
+        </div>
+      </section>
+      <footer class="app-footer"><span>GYM BUDDY</span><span>Built for real life. Made
+          for every beginning. ✦</span></footer>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="setupModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setupTitle" tabindex="-1">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">START SIMPLE</p>
+          <h2 id="setupTitle">Set up your plan</h2>
+        </div><button class="icon-button" id="closeSetup" aria-label="Close">×</button>
+      </div>
+      <form id="setupForm" class="setup-wizard">
+        <div class="wizard-step active" data-step="1">
+          <p class="setup-step-label">STEP 1 OF 5</p>
+          <h3>Where do you want to start?</h3>
+          <div class="choice-grid">
+            <button type="button" class="setup-choice selected" data-type="location"
+              data-value="home"><span>⌂</span><strong>At home</strong><small>Easy equipment-free moves</small></button>
+            <button type="button" class="setup-choice" data-type="location" data-value="gym"><span>▦</span><strong>At
+                the gym</strong><small>Simple beginner-friendly machines</small></button>
+          </div>
+          <input type="hidden" id="setupLocation" value="home" />
+        </div>
+
+        <div class="wizard-step" data-step="2">
+          <p class="setup-step-label">STEP 2 OF 5</p>
+          <h3>What matters most right now?</h3>
+          <div class="choice-grid choice-grid-compact">
+            <button type="button" class="setup-choice selected" data-type="goal"
+              data-value="balanced"><strong>Balanced</strong><small>General fitness</small></button>
+            <button type="button" class="setup-choice" data-type="goal"
+              data-value="cardio"><strong>Cardio</strong><small>Move more</small></button>
+            <button type="button" class="setup-choice" data-type="goal"
+              data-value="strength"><strong>Strength</strong><small>Build confidence</small></button>
+            <button type="button" class="setup-choice" data-type="goal"
+              data-value="mobility"><strong>Mobility</strong><small>Feel looser</small></button>
+          </div>
+          <input type="hidden" id="setupGoal" value="balanced" />
+        </div>
+
+        <div class="wizard-step" data-step="3">
+          <p class="setup-step-label">STEP 3 OF 5</p>
+          <h3>What level best matches you right now?</h3>
+          <div class="choice-grid choice-grid-inline">
+            <button type="button" class="setup-choice selected" data-type="level"
+              data-value="beginner"><strong>Beginner</strong><small>Building the habit</small></button>
+            <button type="button" class="setup-choice" data-type="level"
+              data-value="intermediate"><strong>Intermediate</strong><small>Comfortable with routine</small></button>
+            <button type="button" class="setup-choice" data-type="level"
+              data-value="professional"><strong>Professional</strong><small>Performance-focused</small></button>
+          </div>
+          <input type="hidden" id="setupLevel" value="beginner" />
+        </div>
+
+        <div class="wizard-step" data-step="4">
+          <p class="setup-step-label">STEP 4 OF 5</p>
+          <h3>Would you like to use equipment?</h3>
+          <p>Choose whether your plan should use equipment you have.</p>
+          <div class="choice-grid choice-grid-inline">
+            <button type="button" class="setup-choice" data-type="equipmentUse" data-value="yes">
+              <strong>Use equipment</strong><small>Choose what you have on the next step</small>
+            </button>
+            <button type="button" class="setup-choice" data-type="equipmentUse" data-value="no">
+              <strong>No equipment</strong><small>Show equipment-free options</small>
+            </button>
+          </div>
+          <input type="hidden" id="setupEquipmentUse" value="" />
+        </div>
+
+        <div class="wizard-step" data-step="5">
+          <p class="setup-step-label">STEP 5 OF 5</p>
+          <h3>Make this plan fit your week.</h3>
+          <p class="setup-preference-label">Session length</p>
+          <div class="choice-grid choice-grid-inline" id="setupSessionLengthChoices">
+            <button type="button" class="setup-choice" data-type="sessionLength" data-value="10"><strong>10
+                min</strong><small>Quick start</small></button>
+            <button type="button" class="setup-choice selected" data-type="sessionLength" data-value="20"><strong>20
+                min</strong><small>Steady pace</small></button>
+            <button type="button" class="setup-choice" data-type="sessionLength" data-value="30"><strong>30
+                min</strong><small>More time</small></button>
+          </div>
+          <input type="hidden" id="setupSessionLength" value="20" />
+          <fieldset class="equipment-inventory-fieldset" id="equipmentInventoryFieldset">
+            <legend>Equipment <small>Select all that apply</small></legend>
+            <input type="hidden" id="setupEquipmentInventoryRecorded" value="false" />
+            <div class="equipment-inventory-choices">
+              <label><input type="checkbox" name="equipmentInventory" value="dumbbells" /><span>Dumbbells</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="barbell" /><span>Barbell</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="resistance bands" /><span>Resistance bands</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="kettlebell" /><span>Kettlebell</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="bench" /><span>Bench</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="exercise mat" /><span>Exercise mat</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="treadmill" /><span>Treadmill</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="exercise bike" /><span>Exercise bike</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="gym machines" /><span>Gym machines</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="jump rope" /><span>Jump rope</span></label>
+              <label><input type="checkbox" name="equipmentInventory" value="chair" /><span>Chair</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="training-days-fieldset">
+            <legend>Preferred training days <small>Choose 1–5 days</small></legend>
+            <div class="training-day-choices">
+              <label><input type="checkbox" name="trainingDays" value="1" checked /><span>Mon</span></label>
+              <label><input type="checkbox" name="trainingDays" value="2" /><span>Tue</span></label>
+              <label><input type="checkbox" name="trainingDays" value="3" checked /><span>Wed</span></label>
+              <label><input type="checkbox" name="trainingDays" value="4" /><span>Thu</span></label>
+              <label><input type="checkbox" name="trainingDays" value="5" checked /><span>Fri</span></label>
+              <label><input type="checkbox" name="trainingDays" value="6" /><span>Sat</span></label>
+              <label><input type="checkbox" name="trainingDays" value="7" /><span>Sun</span></label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="modal-actions setup-actions">
+          <button type="button" class="secondary-button" id="skipSetup">Maybe later</button>
+          <button type="button" class="secondary-button" id="setupBack">Back</button>
+          <button type="button" class="primary-button" id="setupNext">Next</button>
+          <button type="submit" class="primary-button" id="setupSubmit">Start my plan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="logModal" aria-hidden="true">
+    <div class="modal workout-log-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">
+      <div class="modal-top">
+        <div class="log-modal-heading">
+          <span class="completion-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="m6.5 12.5 3.6 3.6 7.4-8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+                stroke-linejoin="round" />
+            </svg>
+          </span>
+          <div class="log-modal-heading-copy">
+            <p class="eyebrow log-modal-eyebrow">CELEBRATE THE EFFORT</p>
+            <p class="eyebrow completion-eyebrow">SESSION COMPLETE</p>
+            <h2 id="modalTitle">Log a workout</h2>
+          </div>
+        </div><button class="icon-button" id="closeModal" aria-label="Close">×</button>
+      </div>
+      <p class="muted completion-duration-note" id="guidedDurationConfirmation" role="status" aria-live="polite"
+        hidden></p>
+      <form id="logForm" class="log-form">
+        <label class="log-name-field">Workout name<input id="logName" required
+            placeholder="e.g. Full body starter" /></label>
+        <div class="form-row log-duration-row"><label class="log-location-field">Location<select id="logLocation">
+              <option>At home</option>
+              <option>At the gym</option>
+            </select></label><label class="log-duration-field">Workout duration
+            <span class="duration-field-control"><input id="logDuration" type="number" min="1" max="300" value="20"
+                required /><span class="duration-unit" aria-hidden="true">MIN</span></span></label></div>
+        <label class="log-feeling-field">How did it feel?<select id="logFeeling">
+            <option>Good</option>
+            <option>Okay</option>
+            <option>Challenging</option>
+            <option>Relaxing</option>
+          </select></label><label class="log-date-field">Workout date<input id="logDate" type="date" required /></label>
+        <fieldset class="exercise-details-fieldset">
+          <legend>Optional exercise details</legend>
+          <label>Movement<input id="logMovement" maxlength="60" placeholder="e.g. Goblet squat" /></label>
+          <div class="form-row">
+            <label>Sets<input id="logSets" type="number" min="0" max="99" inputmode="numeric" placeholder="—" /></label>
+            <label>Reps per set<input id="logReps" type="number" min="0" max="999" inputmode="numeric"
+                placeholder="—" /></label>
+          </div>
+          <div class="form-row">
+            <label>Weight (optional)<input id="logWeight" type="number" min="0" max="9999" step="0.5"
+                inputmode="decimal" placeholder="—" /></label>
+            <label>Unit<select id="logWeightUnit">
+                <option value="kg">kg</option>
+                <option value="lb">lb</option>
+              </select></label>
+          </div>
+          <small>Track one movement to notice changes in sets, reps, or load over time.</small>
+        </fieldset>
+        <div class="modal-actions"><button type="button" class="secondary-button" id="cancelLog">Cancel</button><button
+            type="submit" class="primary-button" id="saveLogButton">Save workout <span>✓</span></button></div>
+      </form>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="workoutPlanModal" aria-hidden="true">
+    <div class="modal workout-plan-modal" role="dialog" aria-modal="true" aria-labelledby="workoutPlanTitle" tabindex="-1"
+      aria-describedby="workoutPlanDescription">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow" id="workoutPlanFocus">WORKOUT GUIDE</p>
+          <h2 id="workoutPlanTitle">Workout plan</h2>
+        </div><button class="icon-button" id="closeWorkoutPlan" type="button"
+          aria-label="Close workout guide">×</button>
+      </div>
+      <p class="workout-plan-description" id="workoutPlanDescription"></p>
+      <div class="workout-plan-meta" id="workoutPlanMeta"></div>
+      <section class="workout-plan-steps">
+        <h3>Workout steps</h3>
+        <ol id="workoutPlanSteps"></ol>
+      </section>
+      <aside class="workout-guidance">
+        <strong>Guidelines</strong>
+        <p id="workoutPlanGuidance"></p>
+      </aside>
+      <div class="modal-actions workout-plan-actions">
+        <button type="button" class="secondary-button" id="cancelWorkoutPlan">Back</button>
+        <button type="button" class="primary-button" id="startGuidedWorkout">Start workout <span>↗</span></button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="tutorialLibraryModal" aria-hidden="true">
+    <div class="modal tutorial-library-modal" role="dialog" aria-modal="true" aria-labelledby="tutorialLibraryTitle" tabindex="-1">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">📖 EXERCISE DICTIONARY</p>
+          <h2 id="tutorialLibraryTitle">Exercise dictionary · 41 guides</h2>
+        </div><button class="icon-button" id="closeTutorialLibrary" type="button"
+          aria-label="Close exercise dictionary">×</button>
+      </div>
+      <label class="tutorial-search"><span aria-hidden="true">⌕</span><input id="tutorialSearch" type="search"
+          placeholder="Search exercises..." autocomplete="off" /></label>
+      <div id="tutorialList" class="tutorial-list tutorial-library-list"></div>
+      <p class="tutorial-empty" id="tutorialEmptyState" hidden>No tutorials match your search.</p>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="clearHistoryModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clearHistoryTitle" tabindex="-1"
+      aria-describedby="clearHistoryDescription">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">YOUR DATA</p>
+          <h2 id="clearHistoryTitle">Clear workout logs?</h2>
+        </div>
+        <button class="icon-button" id="closeClearHistory" type="button" aria-label="Cancel clearing history">×</button>
+      </div>
+      <p class="clear-history-description" id="clearHistoryDescription">This permanently deletes your workout logs from
+        this browser. Workout counts, durations, activity dates and streaks will be preserved, but exercise names,
+        feelings, movements, sets, reps and weights from these logs will be removed. Your Training Plan sessions and
+        rescheduling history, assessment results and history, and plan preferences will remain unchanged. Export a
+        complete backup first if you want to keep a copy of the deleted workout details.</p>
+      <div class="modal-actions">
+        <button type="button" class="secondary-button" id="cancelClearHistory">Keep my history</button>
+        <button type="button" class="danger-button" id="confirmClearHistory">Clear workout logs</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="fitnessAssessmentModal" aria-hidden="true">
+    <div class="modal fitness-assessment-modal" role="dialog" aria-modal="true" aria-labelledby="fitnessAssessmentTitle" tabindex="-1"
+      aria-describedby="fitnessAssessmentIntro">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">NO PRESSURE · ABOUT 3 MINUTES</p>
+          <h2 id="fitnessAssessmentTitle">Your fitness snapshot</h2>
+        </div>
+        <button class="icon-button" id="closeFitnessAssessment" type="button" aria-label="Close assessment">×</button>
+      </div>
+      <p class="assessment-modal-intro" id="fitnessAssessmentIntro">Answer based on what you can comfortably do today.
+        This is a self-check, not a medical test. You can skip any movement-related question.</p>
+      <form id="fitnessAssessmentForm">
+        <label>Exercise experience
+          <select name="experience" id="assessmentExperience" required>
+            <option value="">Choose one</option>
+            <option value="new">New to regular exercise</option>
+            <option value="under-6-months">Some experience · under 6 months</option>
+            <option value="6-to-24-months">Regular experience · 6–24 months</option>
+            <option value="over-2-years">Several years of experience</option>
+          </select>
+        </label>
+        <div class="assessment-question-grid">
+          <label>Strength · How familiar are controlled strength movements?
+            <select name="strength">
+              <option value="">Skip / not sure</option>
+              <option value="25">I prefer supported or very light movements</option>
+              <option value="45">I can control a few bodyweight or light-resistance reps</option>
+              <option value="70">I can do multiple sets with steady form</option>
+              <option value="90">I regularly progress resistance or reps with control</option>
+            </select>
+          </label>
+          <label>Endurance · What comfortable activity best describes you?
+            <select name="endurance">
+              <option value="">Skip / not sure</option>
+              <option value="25">I prefer short, easy activity or frequent pauses</option>
+              <option value="45">I can walk briskly for around 10 minutes</option>
+              <option value="70">I can do moderate activity for 20+ minutes and speak comfortably</option>
+              <option value="90">I regularly do varied cardio and recover comfortably</option>
+            </select>
+          </label>
+          <label>Technique · How comfortable are you with exercise form?
+            <select name="technique">
+              <option value="">Skip / not sure</option>
+              <option value="25">I am learning basic movement patterns</option>
+              <option value="45">I know a few form cues and use easier options</option>
+              <option value="70">I control familiar exercises and can adjust form</option>
+              <option value="90">I keep good control across varied, progressively harder exercises</option>
+            </select>
+          </label>
+          <label>Mobility · How comfortable is your usual range of movement?
+            <select name="mobility">
+              <option value="">Skip / not sure</option>
+              <option value="25">I often need a smaller or supported range</option>
+              <option value="45">Everyday movement feels okay, with some modifications</option>
+              <option value="70">I move comfortably through familiar ranges</option>
+              <option value="90">I regularly practise controlled mobility in varied ranges</option>
+            </select>
+          </label>
+          <label>Consistency · How often have you exercised in the last month?
+            <select name="consistency">
+              <option value="">Skip / use recent workout logs</option>
+              <option value="20">Not regularly</option>
+              <option value="40">About 1–3 sessions total</option>
+              <option value="65">About 1–2 sessions most weeks</option>
+              <option value="90">About 3 or more sessions most weeks</option>
+            </select>
+            <small>If you have workout logs from the last 4 weeks, the app uses active days instead of this
+              estimate.</small>
+          </label>
+        </div>
+        <p class="assessment-error" id="assessmentError" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="secondary-button" id="skipFitnessAssessment">Do this later</button>
+          <button type="submit" class="primary-button" id="saveFitnessAssessment">Save assessment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="script.js"></script>
+</body>
+
+</html>
