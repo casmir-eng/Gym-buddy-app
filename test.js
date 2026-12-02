@@ -4608,6 +4608,44 @@ const reversedConflictingRecord = getWorkoutActivityRecords(
 assert.equal(reversedConflictingRecord[0].id, 1021,
     'First-eligible retention follows input order; duplicate selection behavior remains unchanged.');
 
+const duplicateSessionIdentityLogs = [
+    makeUnifiedFocusLog(1070, 'First stored session copy', ['Running'], {
+        sessionId: 'shared-pattern-session'
+    }),
+    makeUnifiedFocusLog(1071, 'Duplicate session copy', ['Squat'], {
+        sessionId: 'shared-pattern-session'
+    }),
+    makeUnifiedFocusLog(1072, 'Distinct strength session one', ['Squat']),
+    makeUnifiedFocusLog(1073, 'Distinct strength session two', ['Deadlift'])
+];
+const retainedSessionIdentityRecords = getWorkoutActivityRecords(
+    duplicateSessionIdentityLogs,
+    [],
+    unifiedFocusAsOf
+);
+assert.equal(retainedSessionIdentityRecords.length, 3,
+    'Duplicate session IDs collapse while distinct session IDs remain eligible.');
+assert.equal(
+    retainedSessionIdentityRecords.find(record => record.sessionId === 'shared-pattern-session').id,
+    1070,
+    'The first eligible record with a repeated session ID is retained.');
+assert.equal(analyzeWorkoutPattern(duplicateSessionIdentityLogs).dominant, 'mixed',
+    'A duplicate session with conflicting exercises does not inflate strength into a category lead.');
+assert.equal(
+    analyzeWorkoutPattern(duplicateSessionIdentityLogs).patternSummary,
+    analyzeWorkoutPattern(retainedSessionIdentityRecords).patternSummary,
+    'Pattern counts are unchanged when duplicate session identities are removed explicitly.');
+const sessionIdentityRecommendation = buildNextRecommendation(duplicateSessionIdentityLogs);
+assert.match(sessionIdentityRecommendation.reason, /mixed focus/);
+assert.doesNotMatch(sessionIdentityRecommendation.reason, /lean strength/);
+const sessionIdentityCoachReply = buildCoachReply('make me a plan', {
+    goal: 'balanced',
+    mode: 'home',
+    logs: duplicateSessionIdentityLogs
+});
+assert.match(sessionIdentityCoachReply.toLowerCase(), /mixed focus|mix of exercises/);
+assert.doesNotMatch(sessionIdentityCoachReply.toLowerCase(), /cardio-heavy|strength-heavy|lean strength/);
+
 const outOfOrderPatternLogs = [];
 for (let daysAgo = 1; daysAgo <= 6; daysAgo += 1) {
     outOfOrderPatternLogs.push(makeUnifiedFocusLog(
@@ -4634,6 +4672,34 @@ assert.equal(emptyPattern.dominant, 'none');
 assert.equal(unifiedWeeklyFocus([]), 'No activity');
 assert.equal(unifiedRecentFocus([]), 'No recent activity');
 assert.match(buildNextRecommendation([]).reason, /no eligible workout activity/i);
+const emptyHistoryCoachReply = buildCoachReply('make me a plan', { logs: [] });
+assert.match(emptyHistoryCoachReply, /eligible workout history/i);
+assert.doesNotMatch(emptyHistoryCoachReply.toLowerCase(), /cardio-heavy|recent logs are cardio|recent logged exercises lean/);
+
+const noExerciseDetailLog = makeUnifiedFocusLog(1074, 'Cardio workout');
+const unavailableDetailCoachReply = buildCoachReply('make me a plan', {
+    goal: 'balanced',
+    mode: 'home',
+    logs: [noExerciseDetailLog]
+});
+assert.match(unavailableDetailCoachReply, /exercise details are insufficient|isn't enough exercise detail/i);
+assert.doesNotMatch(unavailableDetailCoachReply.toLowerCase(), /cardio-heavy|recent logs are cardio|recent logged exercises lean cardio/);
+const unclassifiedExerciseCoachReply = buildCoachReply('make me a plan', {
+    goal: 'balanced',
+    mode: 'home',
+    logs: [unrecognizedExerciseLog]
+});
+assert.match(unclassifiedExerciseCoachReply, /exercise details are insufficient|isn't enough exercise detail/i);
+assert.doesNotMatch(unclassifiedExerciseCoachReply.toLowerCase(), /cardio-heavy|recent logs are cardio|recent logged exercises lean cardio/);
+const mixedExerciseCoachReply = buildCoachReply('make me a plan', {
+    goal: 'balanced',
+    mode: 'home',
+    logs: [mixedExerciseLog]
+});
+assert.match(mixedExerciseCoachReply.toLowerCase(), /mix of exercises|mixed focus/);
+assert.doesNotMatch(mixedExerciseCoachReply.toLowerCase(), /lean strength|lean cardio|lean mobility|strength-heavy|cardio-heavy/);
+assert.match(buildNextRecommendation([mixedExerciseLog]).reason, /multiple categories|mix of categories/);
+assert.doesNotMatch(buildNextRecommendation([mixedExerciseLog]).reason, /lean strength|lean cardio|lean mobility/);
 
 const priorWeekActivity = makeUnifiedFocusLog(1040, 'Cardio title', ['Running'], {
     date: unifiedFocusDateDaysAgo(14)
