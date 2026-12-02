@@ -1443,7 +1443,92 @@ function normalizeTrainingPlan(trainingPlan) {
   return { ...planFields, version: 2, weekStarts, sessions };
 }
 
-function normalizeWorkoutLog(log, index = 0, fallbackDate = getLocalDateKey(new Date())) {
+function hasWorkoutExerciseContent(exercise) {
+  if (exercise === null || exercise === undefined) return false;
+  if (typeof exercise !== "object" || Array.isArray(exercise)) {
+    return String(exercise).trim() !== "";
+  }
+  return ["name", "sets", "reps", "weight", "notes"].some((key) => {
+    const value = exercise[key];
+    return value !== undefined && value !== null && String(value).trim() !== "";
+  });
+}
+
+function normalizeWorkoutExercises(exercises) {
+  if (!Array.isArray(exercises)) return [];
+  const usedIds = new Set();
+
+  return exercises.reduce((normalized, exercise, index) => {
+    if (!hasWorkoutExerciseContent(exercise)) return normalized;
+
+    const source = exercise;
+    const name = String(source.name || "").trim().slice(0, 60);
+    const sets = Number(source.sets);
+    const reps = Number(source.reps);
+    const weightRaw = source.weight === undefined || source.weight === null
+      ? ""
+      : String(source.weight).trim();
+    const weight = weightRaw ? Number(weightRaw) : NaN;
+    const requestedId = source.id === undefined || source.id === null
+      ? ""
+      : String(source.id).trim();
+    const baseId = requestedId || `exercise-${index + 1}`;
+    let id = baseId;
+    let duplicateIndex = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}-${duplicateIndex}`;
+      duplicateIndex += 1;
+    }
+    usedIds.add(id);
+
+    const normalizedExercise = {
+      id,
+      name,
+      sets: Number.isFinite(sets) && sets >= 0 ? sets : 0,
+      reps: Number.isFinite(reps) && reps >= 0 ? reps : 0
+    };
+    if (weightRaw && Number.isFinite(weight) && weight >= 0) {
+      normalizedExercise.weight = weight;
+      normalizedExercise.weightUnit = source.weightUnit === "lb" ? "lb" : "kg";
+    }
+    const notes = typeof source.notes === "string" ? source.notes.trim() : "";
+    if (notes) normalizedExercise.notes = notes;
+    normalized.push(normalizedExercise);
+    return normalized;
+  }, []);
+}
+
+function getWorkoutLogExercises(log) {
+  if (!log || typeof log !== "object" || Array.isArray(log)) return [];
+
+  const exercises = normalizeWorkoutExercises(log.exercises).filter((exercise) =>
+    exercise.name
+    && Number.isInteger(exercise.sets) && exercise.sets > 0 && exercise.sets <= 99
+    && Number.isInteger(exercise.reps) && exercise.reps > 0 && exercise.reps <= 999
+  );
+  if (exercises.length) return exercises;
+
+  const name = String(log.movement || "").trim().slice(0, 60);
+  const sets = Number(log.sets);
+  const reps = Number(log.reps);
+  if (!name || !Number.isInteger(sets) || sets < 1 || sets > 99
+    || !Number.isInteger(reps) || reps < 1 || reps > 999) return [];
+
+  const legacyExercise = {
+    id: `legacy-${String(log.id || "exercise-1")}`,
+    name,
+    sets,
+    reps
+  };
+  const weight = Number(log.weight);
+  if (Number.isFinite(weight) && weight > 0) {
+    legacyExercise.weight = weight;
+    legacyExercise.weightUnit = log.weightUnit === "lb" ? "lb" : "kg";
+  }
+  return [legacyExercise];
+}
+
+function normalizeWorkoutLog(log, index = 0) {
   const source = log && typeof log === "object" && !Array.isArray(log) ? log : {};
   const numericId = Number(source.id);
   const duration = Number(source.duration);
@@ -1459,12 +1544,18 @@ function normalizeWorkoutLog(log, index = 0, fallbackDate = getLocalDateKey(new 
     location: normalizeLocation(source.location),
     duration: Number.isFinite(duration) && duration >= 0 ? duration : 0,
     feeling: String(source.feeling || "Good").trim() || "Good",
-    date: String(source.date || fallbackDate).trim(),
+    date: source.date === undefined || source.date === null ? "" : String(source.date).trim(),
     movement: String(source.movement || "").trim().slice(0, 60),
     sets: Number.isFinite(sets) && sets >= 0 ? sets : 0,
     reps: Number.isFinite(reps) && reps >= 0 ? reps : 0,
     weight: Number.isFinite(weight) && weight >= 0 ? weight : 0,
     weightUnit: source.weightUnit === "lb" ? "lb" : "kg",
+    ...(source.exercises === undefined
+      ? {}
+      : { exercises: normalizeWorkoutExercises(source.exercises) }),
+    ...(Object.prototype.hasOwnProperty.call(source, "notes")
+      ? { notes: typeof source.notes === "string" ? source.notes.trim() : "" }
+      : {}),
     planLevel: ["beginner", "intermediate", "professional"].includes(planLevel)
       ? normalizeTrainingLevel(planLevel)
       : "",
@@ -1478,11 +1569,11 @@ function normalizeWorkoutLog(log, index = 0, fallbackDate = getLocalDateKey(new 
   };
 }
 
-function normalizeWorkoutLogs(logs, fallbackDate = getLocalDateKey(new Date())) {
+function normalizeWorkoutLogs(logs) {
   if (!Array.isArray(logs)) return [];
   const usedIds = new Set();
   return logs.map((log, index) => {
-    const normalized = normalizeWorkoutLog(log, index, fallbackDate);
+    const normalized = normalizeWorkoutLog(log, index);
     while (usedIds.has(normalized.id)) normalized.id += 1;
     usedIds.add(normalized.id);
     return normalized;
@@ -1548,6 +1639,36 @@ function getWorkoutHistoryViewState(allLogs = [], visibleLogs = []) {
   return visibleLogs.length ? "results" : "no-matches";
 }
 
+function getWorkoutHistoryDetails(log) {
+  if (!log || typeof log !== "object") return null;
+  const duration = Number(log.duration);
+  const sets = Number(log.sets);
+  const reps = Number(log.reps);
+  const weight = Number(log.weight);
+  const movement = String(log.movement || "").trim();
+
+  return {
+    name: String(log.name || log.title || "Workout").trim() || "Workout",
+    date: String(log.date || "").trim(),
+    duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+    location: locationLabel(log.location),
+    feeling: String(log.feeling || "").trim() || "Not recorded",
+    movement,
+    sets: movement && Number.isFinite(sets) && sets > 0 ? sets : null,
+    reps: movement && Number.isFinite(reps) && reps > 0 ? reps : null,
+    weight: movement && Number.isFinite(weight) && weight > 0 ? weight : null,
+    weightUnit: log.weightUnit === "lb" ? "lb" : "kg",
+    notes: typeof log.notes === "string" ? log.notes.trim() : "",
+    exercises: getWorkoutLogExercises(log)
+  };
+}
+
+function getWorkoutHistoryExerciseSummary(log) {
+  const exercises = getWorkoutLogExercises(log);
+  if (!exercises.length) return "";
+  return `${exercises.length} ${exercises.length === 1 ? "exercise" : "exercises"}${exercises.length === 1 ? ` · ${exercises[0].name}` : ""}`;
+}
+
 function getCanonicalWorkoutLogs(logs = [], asOf = new Date()) {
   if (!Array.isArray(logs)) return [];
   const seenSessions = new Set();
@@ -1578,6 +1699,7 @@ function getWorkoutActivityIdentity(log, index = 0) {
 function getWorkoutActivityRecords(logs = [], archivedActivity = [], asOf = new Date()) {
   const records = new Map();
   const scheduledSessionIds = new Set();
+  // Keep the first eligible stored record when either identity is duplicated.
   getCanonicalWorkoutLogs(logs, asOf).forEach((log, index) => {
     const identity = getWorkoutActivityIdentity(log, index);
     const scheduledSessionId = typeof log.scheduledSessionId === "string" ? log.scheduledSessionId : null;
@@ -1630,8 +1752,12 @@ function validateWorkoutLog(log) {
   const reps = repsRaw ? Number(repsRaw) : 0;
   const weight = weightRaw ? Number(weightRaw) : 0;
   const location = String(log?.location || "").trim().toLowerCase();
-  const hasExerciseDetails = Boolean(movement || setsRaw || repsRaw || weightRaw);
-
+  const legacyExerciseDetails = Boolean(movement || setsRaw || repsRaw || weightRaw);
+  if (log?.exercises !== undefined && !Array.isArray(log.exercises)) {
+    return { valid: false, error: "Exercise details must be a list." };
+  }
+  const submittedExercises = (Array.isArray(log?.exercises) ? log.exercises : [])
+    .filter(hasWorkoutExerciseContent);
   if (!name || name.length > 120) return { valid: false, error: "Enter a workout name of up to 120 characters." };
   if (!Number.isInteger(duration) || duration < 1 || duration > 300) {
     return { valid: false, error: "Enter a workout duration between 1 and 300 minutes." };
@@ -1645,12 +1771,49 @@ function validateWorkoutLog(log) {
     return { valid: false, error: "Choose a listed response for how the workout felt." };
   }
   if (movement.length > 60) return { valid: false, error: "Movement names can be up to 60 characters." };
-  if (hasExerciseDetails && (!movement || !Number.isInteger(sets) || sets < 1 || sets > 99
+  if (legacyExerciseDetails && (!movement || !Number.isInteger(sets) || sets < 1 || sets > 99
     || !Number.isInteger(reps) || reps < 1 || reps > 999)) {
     return { valid: false, error: "Add a movement and enter 1–99 sets and 1–999 reps." };
   }
   if (!Number.isFinite(weight) || weight < 0 || weight > 9999 || !Number.isInteger(weight * 2)) {
     return { valid: false, error: "Enter a weight between 0 and 9999, or leave it blank." };
+  }
+  for (const exercise of submittedExercises) {
+    if (!exercise || typeof exercise !== "object" || Array.isArray(exercise)) {
+      return { valid: false, error: "Each exercise must be a valid entry." };
+    }
+    const exerciseName = String(exercise.name || "").trim();
+    const exerciseSetsRaw = String(exercise.sets ?? "").trim();
+    const exerciseRepsRaw = String(exercise.reps ?? "").trim();
+    const exerciseWeightRaw = exercise.weight === undefined || exercise.weight === null
+      ? ""
+      : String(exercise.weight).trim();
+    const exerciseSets = exerciseSetsRaw ? Number(exerciseSetsRaw) : 0;
+    const exerciseReps = exerciseRepsRaw ? Number(exerciseRepsRaw) : 0;
+    const exerciseWeight = exerciseWeightRaw ? Number(exerciseWeightRaw) : 0;
+
+    if (!exerciseName || exerciseName.length > 60) {
+      return { valid: false, error: "Enter an exercise name of up to 60 characters." };
+    }
+    if (!Number.isInteger(exerciseSets) || exerciseSets < 1 || exerciseSets > 99) {
+      return { valid: false, error: "Enter 1–99 sets for each exercise." };
+    }
+    if (!Number.isInteger(exerciseReps) || exerciseReps < 1 || exerciseReps > 999) {
+      return { valid: false, error: "Enter 1–999 reps for each exercise." };
+    }
+    if (exerciseWeightRaw && (!Number.isFinite(exerciseWeight) || exerciseWeight < 0
+      || exerciseWeight > 9999 || !Number.isInteger(exerciseWeight * 2))) {
+      return { valid: false, error: "Enter a valid optional exercise weight." };
+    }
+    if (exercise.weightUnit !== undefined && !["kg", "lb"].includes(exercise.weightUnit)) {
+      return { valid: false, error: "Choose kg or lb for each exercise weight." };
+    }
+    if (exercise.notes !== undefined && typeof exercise.notes !== "string") {
+      return { valid: false, error: "Exercise notes must be text." };
+    }
+  }
+  if (log?.notes !== undefined && typeof log.notes !== "string") {
+    return { valid: false, error: "Workout notes must be text." };
   }
   return { valid: true };
 }
@@ -1763,6 +1926,7 @@ let logSessionId = null;
 let completionDurationSessionId = null;
 let selectedScheduledSessionId = null;
 let logScheduledSessionId = null;
+let logSubmissionInProgress = false;
 
 function createWorkoutEquipmentRequirements({
   required = [],
@@ -2757,6 +2921,63 @@ function getDailyTrainingPlanDisplay(trainingPlan, today = new Date()) {
   return { type: "unavailable", date: todayKey, session: todaySession, workout, nextWorkoutSession, nextWorkout };
 }
 
+function getDashboardWorkoutSelection(trainingPlan, preferences = {}, today = new Date()) {
+  const dailyDisplay = getDailyTrainingPlanDisplay(trainingPlan, today);
+  const hasRawTodaySession = Array.isArray(trainingPlan?.sessions)
+    && trainingPlan.sessions.some((session) => session
+      && session.date === dailyDisplay.date
+      && ["workout", "rest"].includes(session.type)
+      && ["scheduled", "rescheduled", "completed"].includes(session.status));
+  const hasTodaySession = dailyDisplay.session?.date === dailyDisplay.date || hasRawTodaySession;
+
+  if (dailyDisplay.type === "rest") {
+    return {
+      type: "rest",
+      workout: null,
+      scheduledSessionId: null,
+      dailyDisplay
+    };
+  }
+  if (dailyDisplay.type === "completed") {
+    return {
+      type: "completed",
+      workout: null,
+      scheduledSessionId: null,
+      dailyDisplay
+    };
+  }
+
+  const savedSessionExists = Array.isArray(trainingPlan?.sessions)
+    && trainingPlan.sessions.some((session) => session
+      && session.id === dailyDisplay.session?.id
+      && session.date === dailyDisplay.date
+      && session.workoutId === dailyDisplay.workout?.id);
+  if (dailyDisplay.type === "workout"
+    && dailyDisplay.workout
+    && savedSessionExists
+    && dailyDisplay.session?.workoutId === dailyDisplay.workout.id) {
+    return {
+      type: "scheduled",
+      workout: dailyDisplay.workout,
+      scheduledSessionId: dailyDisplay.session.id,
+      dailyDisplay
+    };
+  }
+
+  const planLevel = normalizeTrainingLevel(preferences.planLevel || preferences.trainingLevel || "beginner");
+  const mode = preferences.mode || "home";
+  const focus = preferences.planFocus || preferences.goal || "balanced";
+  return {
+    type: hasTodaySession ? "unavailable" : "recommendation",
+    workout: createWorkoutDurationVariant(
+      getDailyRecommendedWorkout(planLevel, mode, focus, preferences),
+      preferences.sessionLength
+    ),
+    scheduledSessionId: null,
+    dailyDisplay
+  };
+}
+
 function completeTrainingPlanSession(trainingPlan, scheduledSessionId, workoutId, logId) {
   const plan = normalizeTrainingPlan(trainingPlan);
   const logNumericId = Number(logId);
@@ -2789,7 +3010,7 @@ function reconcileTrainingPlanCompletions(trainingPlan, logs = []) {
   const rawPlan = trainingPlan && typeof trainingPlan === "object" && !Array.isArray(trainingPlan)
     ? trainingPlan
     : {};
-  const normalizedLogs = normalizeWorkoutLogs(logs);
+  const normalizedLogs = getWorkoutActivityRecords(normalizeWorkoutLogs(logs));
   const linkedLogs = new Map();
   normalizedLogs.forEach((log) => {
     if (!log.scheduledSessionId) return;
@@ -3486,21 +3707,129 @@ function buildDailyPlan(mode = "home", focus = "balanced", options = {}) {
   };
 }
 
-function summarizeWorkoutHistory(logs = []) {
-  const entries = Array.isArray(logs) ? logs.slice(-3) : [];
-  if (!entries.length) return "";
+function summarizeWorkoutHistory(pattern) {
+  if (!pattern || pattern.dominant === "none") return "";
+  return pattern.patternSummary;
+}
 
-  const names = entries.map((log) => String(log.name || log.title || "")).filter(Boolean);
-  const lower = names.join(" ").toLowerCase();
-  const signals = [];
+const EXERCISE_FOCUS_KEYWORDS = {
+  strength: [
+    "squat", "squats", "push up", "push ups", "bench press", "bench presses",
+    "deadlift", "deadlifts", "lunge", "lunges", "pull up", "pull ups",
+    "row", "rows", "bicep curl", "bicep curls", "biceps curl", "biceps curls",
+    "shoulder press", "shoulder presses"
+  ],
+  cardio: [
+    "run", "running", "jog", "jogging", "cycle", "cycling", "jump rope",
+    "skip", "skipping", "swim", "swimming", "walk", "walking"
+  ],
+  mobility: ["stretch", "stretches", "stretching", "mobility", "flexibility", "yoga"]
+};
 
-  if (/cardio|march|walk|step|bike|run/.test(lower)) signals.push("cardio");
-  if (/stretch|mobility|reset|yoga|flow/.test(lower)) signals.push("mobility");
-  if (/squat|press|row|lift|strength|bridge|pull/.test(lower)) signals.push("strength");
+function classifyWorkoutExerciseFocus(exerciseName) {
+  const normalized = String(exerciseName || "").trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ");
+  if (!normalized) return [];
 
-  if (!signals.length) return "";
-  const uniqueSignals = [...new Set(signals)].slice(0, 2);
-  return `You've been leaning into ${uniqueSignals.join(" and ")} lately`;
+  const words = normalized.split(" ");
+  return Object.entries(EXERCISE_FOCUS_KEYWORDS)
+    .filter(([, keywords]) => keywords.some((keyword) => {
+      const keywordWords = keyword.split(" ");
+      return words.some((_, startIndex) => keywordWords.every((word, offset) =>
+        words[startIndex + offset] === word
+      ));
+    }))
+    .map(([category]) => category);
+}
+
+function getWorkoutFocusSummary(logs = []) {
+  const categoryCounts = { strength: 0, cardio: 0, mobility: 0 };
+  let classifiableSessionCount = 0;
+  (Array.isArray(logs) ? logs : []).forEach((log) => {
+    if (log?.archived) return;
+    const categories = new Set(getWorkoutLogExercises(log)
+      .flatMap((exercise) => classifyWorkoutExerciseFocus(exercise.name)));
+    if (!categories.size) return;
+    classifiableSessionCount += 1;
+    categories.forEach((category) => {
+      categoryCounts[category] += 1;
+    });
+  });
+
+  const rankedCategories = Object.entries(categoryCounts)
+    .sort((left, right) => right[1] - left[1]);
+  if (!classifiableSessionCount) {
+    return { status: "unknown", categoryCounts, classifiableSessionCount, rankedCategories };
+  }
+
+  const [leadingCategory, leadingCount] = rankedCategories[0];
+  const [nextCategory, nextCount] = rankedCategories[1];
+  const hasClearLead = classifiableSessionCount === 1
+    ? leadingCount > nextCount
+    : leadingCount - nextCount >= 2;
+  return {
+    status: hasClearLead ? "lead" : "mixed",
+    category: leadingCategory,
+    categoryCounts,
+    classifiableSessionCount,
+    rankedCategories
+  };
+}
+
+function buildRecentFocusInsight(logs, asOf) {
+  const todayKey = getLocalDateKey(asOf);
+  const windowStart = new Date(asOf);
+  windowStart.setHours(0, 0, 0, 0);
+  windowStart.setDate(windowStart.getDate() - 27);
+  const startKey = getLocalDateKey(windowStart);
+  const recentLogs = logs.filter((log) => log.date >= startKey && log.date <= todayKey);
+
+  if (!recentLogs.length) {
+    return {
+      label: "Recent focus",
+      value: "No recent activity",
+      detail: "No eligible workout activity was recorded in the last 28 days."
+    };
+  }
+
+  const focusSummary = getWorkoutFocusSummary(recentLogs);
+  if (focusSummary.status === "unknown") {
+    const includesArchivedActivity = recentLogs.some((log) => log.archived);
+    return {
+      label: "Recent focus",
+      value: "Not enough detail",
+      detail: includesArchivedActivity
+        ? "Recent activity includes workouts whose exercise details are unavailable. Record exercise names to see a focus."
+        : "Record exercise names in recent workouts to see a focus."
+    };
+  }
+
+  const { rankedCategories, classifiableSessionCount } = focusSummary;
+  const [leadingCategory, leadingCount] = rankedCategories[0];
+
+  if (focusSummary.status === "lead") {
+    const categoryLabel = leadingCategory.charAt(0).toUpperCase() + leadingCategory.slice(1);
+    return {
+      label: "Recent focus",
+      value: `${categoryLabel} focus`,
+      detail: classifiableSessionCount === 1
+        ? `One recent workout included ${leadingCategory} exercises. More sessions will help show whether this is a pattern.`
+        : `Recent exercise details show ${leadingCategory} exercises in ${leadingCount} sessions, ahead of other categories.`
+    };
+  }
+
+  const breakdown = rankedCategories.filter(([, count]) => count > 0)
+    .map(([category, count]) => {
+      const label = category.charAt(0).toUpperCase() + category.slice(1);
+      return `${label}: ${count} ${count === 1 ? "session" : "sessions"}`;
+    }).join(", ");
+  return {
+    label: "Recent focus",
+    value: "Mixed focus",
+    detail: classifiableSessionCount === 1
+      ? `One recent workout included exercises across multiple categories (${breakdown}). More sessions will help show a pattern.`
+      : `Recent exercise details are close across categories (${breakdown}), so there is no clear lead.`
+  };
 }
 
 function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = []) {
@@ -3511,6 +3840,7 @@ function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = 
     location: log.archived ? "" : normalizeLocation(log.location),
     date: String(log.date || "")
   }));
+  const recentFocus = buildRecentFocusInsight(safeLogs, asOf);
 
   if (safeLogs.some((log) => log.archived)) {
     const stats = getStats(safeLogs, asOf, []);
@@ -3520,7 +3850,8 @@ function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = 
       { label: "Workout activity", value: `${stats.total} sessions`, detail: "Includes archived activity; detailed workout logs were cleared." },
       { label: "Total duration", value: `${stats.minutes} min`, detail: "Duration totals are preserved from the original workout records." },
       { label: "Activity this week", value: `${stats.week} / 3 sessions`, detail: "Counts current and archived workout activity." },
-      { label: "Activity rhythm", value: `${streak} day${streak === 1 ? "" : "s"} · ${calendar.activeDays} active days this month`, detail: "Dates and streaks are based on retained activity records." }
+      { label: "Activity rhythm", value: `${streak} day${streak === 1 ? "" : "s"} · ${calendar.activeDays} active days this month`, detail: "Dates and streaks are based on retained activity records." },
+      recentFocus
     ];
   }
 
@@ -3528,7 +3859,8 @@ function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = 
     return [
       { label: "First workout", value: "0 sessions", detail: "Log your first session to unlock personal progress insights." },
       { label: "Your base", value: "Start small", detail: "A short, regular session is enough to build momentum." },
-      { label: "Focus", value: "Gentle consistency", detail: "Aim for regular movement instead of perfection." }
+      { label: "Focus", value: "Gentle consistency", detail: "Aim for regular movement instead of perfection." },
+      recentFocus
     ];
   }
 
@@ -3540,17 +3872,6 @@ function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = 
   const sortedLocations = Object.entries(byLocation).sort((a, b) => b[1] - a[1]);
   const preferredLocation = sortedLocations[0] ? sortedLocations[0][0] : "home";
 
-  const focusCounts = safeLogs.reduce((acc, log) => {
-    const name = String(log.name || "").toLowerCase();
-    if (/cardio|march|walk|step|bike|run/.test(name)) acc.cardio += 1;
-    if (/stretch|mobility|reset|yoga|flow/.test(name)) acc.mobility += 1;
-    if (/squat|press|row|lift|strength|bridge|pull/.test(name)) acc.strength += 1;
-    return acc;
-  }, { cardio: 0, mobility: 0, strength: 0 });
-
-  const strongestFocus = Object.entries(focusCounts).sort((a, b) => b[1] - a[1])[0];
-  const strongestLabel = strongestFocus ? strongestFocus[0].charAt(0).toUpperCase() + strongestFocus[0].slice(1) : "Balanced";
-
   const weekly = getStats(safeLogs, asOf).week;
   const averageMinutes = Math.round(safeLogs.reduce((sum, log) => sum + log.duration, 0) / safeLogs.length);
   const streak = calculateStreak(safeLogs, asOf);
@@ -3561,13 +3882,7 @@ function buildProgressInsights(logs = [], asOf = new Date(), archivedActivity = 
       value: locationLabel(preferredLocation),
       detail: `${byLocation[preferredLocation]} sessions have happened ${preferredLocation === "gym" ? "at the gym" : "at home"}.`
     },
-    {
-      label: "Recent focus",
-      value: strongestFocus ? strongestLabel : "Balanced",
-      detail: strongestFocus
-        ? `Your recent log mix is strongest in ${strongestLabel.toLowerCase()} work.`
-        : "Your routine is balanced enough to keep things sustainable."
-    },
+    recentFocus,
     {
       label: "This week",
       value: `${weekly} / 3 sessions`,
@@ -3712,7 +4027,7 @@ function buildWeeklySummary(logs = [], asOf = new Date(), archivedActivity = [])
       sessions: 0,
       minutes: 0,
       avgSession: 0,
-      focus: "Balanced",
+      focus: "No activity",
       headline: "Your week is still open — start with one short session.",
       note: "A small step today sets the tone for the rest of the week.",
       streak: 0,
@@ -3723,20 +4038,12 @@ function buildWeeklySummary(logs = [], asOf = new Date(), archivedActivity = [])
   const weekStats = getStats(safeLogs, asOf, []);
   const week = getLocalWeekRange(asOf);
   const weekLogs = safeLogs.filter((log) => log.date >= week.start && log.date < week.end);
-
-  const focusCounts = weekLogs.reduce((acc, log) => {
-    const name = String(log.name || "").toLowerCase();
-    if (/cardio|march|walk|step|bike|run/.test(name)) acc.cardio += 1;
-    if (/stretch|mobility|reset|yoga|flow/.test(name)) acc.mobility += 1;
-    if (/squat|press|row|lift|strength|bridge|pull/.test(name)) acc.strength += 1;
-    return acc;
-  }, { cardio: 0, mobility: 0, strength: 0 });
-
-  const focus = Object.entries(focusCounts).sort((a, b) => b[1] - a[1])[0];
-  const hasArchivedWeekActivity = weekLogs.some((log) => log.archived);
-  const focusLabel = hasArchivedWeekActivity
-    ? "Activity"
-    : focus ? focus[0].charAt(0).toUpperCase() + focus[0].slice(1) : "Balanced";
+  const focusSummary = getWorkoutFocusSummary(weekLogs);
+  const focusLabel = focusSummary.status === "lead"
+    ? `${focusSummary.category.charAt(0).toUpperCase()}${focusSummary.category.slice(1)} focus`
+    : focusSummary.status === "mixed"
+      ? "Mixed focus"
+      : weekLogs.length ? "Not enough detail" : "No activity";
   const sessions = weekStats.week;
   const minutes = weekStats.weekMinutes;
   const avgSession = Math.round(minutes / Math.max(sessions, 1));
@@ -3747,9 +4054,11 @@ function buildWeeklySummary(logs = [], asOf = new Date(), archivedActivity = [])
     ? `Momentum is strong this week — ${sessions} sessions logged.`
     : `This week is building — ${sessions} of ${target} sessions completed.`;
 
-  const note = sessions >= target
-    ? `You’ve kept a steady rhythm and are ready for a short recovery or stretch session if you need to reset.`
-    : `Your average session is ${avgSession} minutes. Keep it simple and consistent to build a stronger habit.`;
+  const note = sessions === 0
+    ? "No workout sessions have been recorded this week yet. Start with one short session when you’re ready."
+    : sessions >= target
+      ? `You’ve kept a steady rhythm and are ready for a short recovery or stretch session if you need to reset.`
+      : `Your average session is ${avgSession} minutes. Keep it simple and consistent to build a stronger habit.`;
   const activityNote = safeLogs.some((log) => log.archived)
     ? `${note} Archived activity totals are included; detailed workout logs were cleared.`
     : note;
@@ -3960,51 +4269,57 @@ function buildHabitCalendar(logs = [], asOf = new Date(), archivedActivity = [])
 }
 
 function analyzeWorkoutPattern(logs = [], archivedActivity = []) {
-  const safeLogs = getCanonicalWorkoutLogs(logs).map((log) => ({
-    ...log,
-    name: String(log.name || log.title || "Workout").trim() || "Workout",
-    duration: Number(log.duration) || 0,
-    location: normalizeLocation(log.location),
-    date: String(log.date || "")
-  }));
+  const recentLogs = getWorkoutActivityRecords(logs, archivedActivity).slice(-6);
+  if (!recentLogs.length) {
+    return {
+      dominant: "none",
+      guidance: "balanced",
+      cue: "Start with a short, easy session and keep the effort low while you build momentum.",
+      patternSummary: "No eligible workout activity is available to identify a recent focus."
+    };
+  }
 
-  if (archivedActivity.length) {
+  const focusSummary = getWorkoutFocusSummary(recentLogs);
+  if (focusSummary.status === "unknown") {
+    const includesArchivedActivity = recentLogs.some((log) => log.archived);
     return {
       dominant: "unknown",
       guidance: "balanced",
-      cue: "Workout details were cleared, so this suggestion cannot infer exercise types from archived activity.",
-      patternSummary: "Your earlier workout details are not available, so I can't infer a recent training balance."
+      cue: "Exercise details are insufficient to infer a recent focus. Keep the next session comfortable and aligned with your goal.",
+      patternSummary: includesArchivedActivity
+        ? "Recent activity includes archived workout details. Those details are not available because workout details were cleared; exercise focus cannot be inferred."
+        : "Recent workout activity is available, but exercise details are insufficient to identify a focus."
     };
   }
 
-  if (!safeLogs.length) {
+  if (focusSummary.status === "mixed") {
+    const missingDetailsNote = recentLogs.length > focusSummary.classifiableSessionCount
+      ? " Some recent sessions do not include classifiable exercise details."
+      : "";
     return {
-      dominant: "balanced",
+      dominant: "mixed",
       guidance: "balanced",
-      cue: "Start with a short, easy session and keep the effort low while you build momentum.",
-      patternSummary: "You’re just starting your routine."
+      cue: "Your recent logged exercises span multiple categories. Keep the next session comfortable and aligned with your goal.",
+      patternSummary: `${focusSummary.classifiableSessionCount === 1
+        ? "One recent workout included exercises from multiple categories; more sessions are needed to identify a broader pattern."
+        : "Your recent logged exercises show a mixed focus."}${missingDetailsNote}`
     };
   }
 
-  const recent = safeLogs.slice(-6);
-  const text = recent.map((log) => log.name).join(" ").toLowerCase();
-  const counts = { cardio: 0, mobility: 0, strength: 0 };
-
-  recent.forEach((log) => {
-    const name = String(log.name || "").toLowerCase();
-    if (/cardio|march|walk|step|bike|run|interval/.test(name)) counts.cardio += 1;
-    if (/stretch|mobility|reset|yoga|flow|balance/.test(name)) counts.mobility += 1;
-    if (/squat|press|row|lift|strength|bridge|pull/.test(name)) counts.strength += 1;
-  });
-
-  const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "balanced";
+  const dominant = focusSummary.category;
+  const missingDetailsNote = recentLogs.length > focusSummary.classifiableSessionCount
+    ? " Some recent sessions do not include classifiable exercise details."
+    : "";
+  const patternSummary = `${focusSummary.classifiableSessionCount === 1
+    ? `One recent workout included ${dominant} exercises; more sessions are needed to identify a broader pattern.`
+    : `Your recent logged exercises lean ${dominant}.`}${missingDetailsNote}`;
 
   if (dominant === "cardio") {
     return {
       dominant,
       guidance: "mobility",
-      cue: "Your recent routine is cardio-heavy. Balance it with mobility work or a lighter strength day so recovery stays strong.",
-      patternSummary: "Your recent workouts lean cardio."
+      cue: "Recent logged exercises include cardio. A gentle mobility session is one option if it fits your goal.",
+      patternSummary
     };
   }
 
@@ -4012,8 +4327,8 @@ function analyzeWorkoutPattern(logs = [], archivedActivity = []) {
     return {
       dominant,
       guidance: "recovery",
-      cue: "You’ve been building strength, so a lighter, recovery-friendly session will help you keep progressing without feeling flat.",
-      patternSummary: "Your recent workouts lean strength."
+      cue: "Recent logged exercises include strength. A comfortable recovery or mobility session is one option.",
+      patternSummary
     };
   }
 
@@ -4021,31 +4336,23 @@ function analyzeWorkoutPattern(logs = [], archivedActivity = []) {
     return {
       dominant,
       guidance: "strength",
-      cue: "Your movement has been more mobility-focused, so a short strength block can add helpful balance without overloading your routine.",
-      patternSummary: "Your recent workouts lean mobility."
+      cue: "Recent logged exercises include mobility. A short strength session could add variety if it fits your goal.",
+      patternSummary
     };
   }
 
   return {
-    dominant: "balanced",
+    dominant: "unknown",
     guidance: "balanced",
-    cue: "Your routine is balanced right now. Keep it simple and consistent.",
-    patternSummary: "Your recent workouts are balanced."
+    cue: "Exercise details are insufficient to infer a recent focus. Keep the next session comfortable and aligned with your goal.",
+    patternSummary: "Recent workout activity is available, but exercise details are insufficient to identify a focus."
   };
 }
 
 function buildNextRecommendation(logs = [], goal = "balanced", mode = "home", archivedActivity = []) {
-  const safeLogs = getCanonicalWorkoutLogs(logs).map((log) => ({
-    ...log,
-    name: String(log.name || log.title || "Workout").trim() || "Workout",
-    duration: Number(log.duration) || 0,
-    location: normalizeLocation(log.location),
-    date: String(log.date || "")
-  }));
-
   const goalKey = normalizePlanGoal(goal);
   const sessionGoal = normalizeMode(mode);
-  const pattern = analyzeWorkoutPattern(safeLogs, archivedActivity);
+  const pattern = analyzeWorkoutPattern(logs, archivedActivity);
   const strongestSignal = pattern.guidance === "recovery"
     ? "mobility"
     : pattern.guidance === "balanced"
@@ -4060,7 +4367,7 @@ function buildNextRecommendation(logs = [], goal = "balanced", mode = "home", ar
   };
 
   const weeklyTarget = 3;
-  const completedThisWeek = getStats(safeLogs, new Date(), archivedActivity).week;
+  const completedThisWeek = getStats(logs, new Date(), archivedActivity).week;
   const remaining = Math.max(weeklyTarget - completedThisWeek, 0);
 
   const goalText = remaining > 0
@@ -4071,15 +4378,17 @@ function buildNextRecommendation(logs = [], goal = "balanced", mode = "home", ar
     ? `Next best move: ${labelMap[strongestSignal] || "A short, steady session"}`
     : "Good momentum: keep the rhythm steady";
 
-  const balancedGuidance = archivedActivity.length
-    ? "Earlier activity totals are preserved, but workout details were cleared; choose a comfortable session that fits your saved goal."
-    : pattern.dominant === "cardio"
-    ? "Balance this with mobility work and a lighter strength block to keep your routine sustainable."
+  const balancedGuidance = pattern.dominant === "cardio"
+    ? "If you want to balance recent cardio exercises, a gentle mobility block is one option."
     : pattern.dominant === "strength"
-      ? "A lighter recovery session or mobility reset would help your body handle the load better."
+      ? "A comfortable recovery or mobility session could complement recent strength exercises."
       : pattern.dominant === "mobility"
-        ? "A short strength session would add helpful balance to your recent recovery-focused work."
-        : "Your recent rhythm is steady, so keep the effort easy and consistent.";
+        ? "A short strength session could add variety if it fits your goal."
+        : pattern.dominant === "mixed"
+          ? "Recent logged exercises show a mix of categories; keep the next session comfortable and goal-aligned."
+          : pattern.dominant === "unknown"
+            ? "Exercise details are insufficient to infer a focus, so this suggestion follows your saved goal."
+            : "No eligible workout activity is available to guide a focus, so this suggestion follows your saved goal.";
 
   const result = {
     badge: "Recommended next step",
@@ -4092,31 +4401,58 @@ function buildNextRecommendation(logs = [], goal = "balanced", mode = "home", ar
   return result;
 }
 
+function getWorkoutExerciseProgressRecords(logs = []) {
+  return getWorkoutActivityRecords(logs).filter((record) => !record.archived);
+}
+
 function buildPerformanceSnapshot(logs = []) {
-  const entries = getCanonicalWorkoutLogs(logs).map((log) => ({
-    movement: String(log.movement || "").trim(),
-    sets: Math.max(0, Number(log.sets) || 0),
-    reps: Math.max(0, Number(log.reps) || 0),
-    weight: Math.max(0, Number(log.weight) || 0),
-    weightUnit: log.weightUnit === "lb" ? "lb" : "kg",
-    date: String(log.date || "")
-  })).filter((log) => log.movement && log.sets > 0 && log.reps > 0);
+  const entries = [];
+  getWorkoutExerciseProgressRecords(logs).forEach((log) => {
+    const workoutIdentity = log.activityIdentity;
+    getWorkoutLogExercises(log).forEach((exercise) => {
+      const movement = String(exercise.name || "").trim();
+      const sets = Number(exercise.sets);
+      const reps = Number(exercise.reps);
+      if (!movement || !Number.isInteger(sets) || sets < 1 || sets > 99
+        || !Number.isInteger(reps) || reps < 1 || reps > 999) return;
+
+      const weight = Number(exercise.weight);
+      entries.push({
+        movement,
+        key: movement.toLowerCase(),
+        workoutIdentity,
+        sets,
+        reps,
+        weight: Number.isFinite(weight) && weight > 0 ? weight : 0,
+        weightUnit: exercise.weightUnit === "lb" ? "lb" : "kg",
+        date: String(log.date || "")
+      });
+    });
+  });
 
   const grouped = new Map();
   entries.forEach((entry) => {
-    const key = entry.movement.toLowerCase();
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(entry);
+    if (!grouped.has(entry.key)) grouped.set(entry.key, []);
+    grouped.get(entry.key).push(entry);
   });
 
   const movements = [...grouped.values()].map((records) => {
     records.sort((a, b) => b.date.localeCompare(a.date));
     const latest = records[0];
-    const previous = records.find((record) => record.date < latest.date && record.weightUnit === latest.weightUnit);
+    const previous = latest.weight > 0
+      ? records.find((record) => record.date < latest.date
+        && record.weight > 0
+        && record.weightUnit === latest.weightUnit)
+      : null;
     return {
-      ...latest,
+      movement: latest.movement,
+      sets: latest.sets,
+      reps: latest.reps,
+      weight: latest.weight,
+      weightUnit: latest.weightUnit,
+      date: latest.date,
       previousWeight: previous ? previous.weight : null,
-      recordCount: records.length
+      recordCount: new Set(records.map((record) => record.workoutIdentity)).size
     };
   }).sort((a, b) => b.date.localeCompare(a.date));
 
@@ -4128,32 +4464,165 @@ function buildPerformanceSnapshot(logs = []) {
   };
 }
 
+function buildExerciseProgressHistory(logs = []) {
+  const grouped = new Map();
+  getWorkoutExerciseProgressRecords(logs).forEach((log) => {
+    const workoutIdentity = log.activityIdentity;
+    const date = String(log.date || "");
+    if (!isValidDateKey(date)) return;
+
+    getWorkoutLogExercises(log).forEach((exercise) => {
+      const movement = String(exercise.name || "").trim();
+      const sets = Number(exercise.sets);
+      const reps = Number(exercise.reps);
+      if (!movement || !Number.isInteger(sets) || sets < 1 || sets > 99
+        || !Number.isInteger(reps) || reps < 1 || reps > 999) return;
+
+      const key = movement.toLowerCase();
+      if (!grouped.has(key)) grouped.set(key, { key, movement, entries: [] });
+      const weight = Number(exercise.weight);
+      const hasWeight = Number.isFinite(weight) && weight > 0;
+      const notes = typeof exercise.notes === "string" ? exercise.notes.trim() : "";
+      grouped.get(key).entries.push({
+        workoutIdentity,
+        date,
+        sets,
+        reps,
+        weight: hasWeight ? weight : null,
+        weightUnit: hasWeight ? (exercise.weightUnit === "lb" ? "lb" : "kg") : null,
+        ...(notes ? { notes } : {})
+      });
+    });
+  });
+
+  return [...grouped.values()].map((group) => {
+    group.entries.sort((a, b) => a.date.localeCompare(b.date));
+    return {
+      key: group.key,
+      movement: group.movement,
+      recordCount: new Set(group.entries.map((entry) => entry.workoutIdentity)).size,
+      history: group.entries
+    };
+  }).sort((a, b) => {
+    const latestDateDifference = b.history[b.history.length - 1].date
+      .localeCompare(a.history[a.history.length - 1].date);
+    return latestDateDifference || a.movement.localeCompare(b.movement);
+  });
+}
+
+function buildExerciseWeightCharts(history = [], movement = "Exercise") {
+  const weightedEntries = history.filter((entry) => Number.isFinite(entry.weight)
+    && entry.weight > 0
+    && ["kg", "lb"].includes(entry.weightUnit));
+  if (!weightedEntries.length) {
+    return {
+      charts: [],
+      message: "No positive recorded weights for this exercise yet. Sets and reps remain available in the history above."
+    };
+  }
+
+  const entriesByUnit = new Map();
+  weightedEntries.forEach((entry) => {
+    if (!entriesByUnit.has(entry.weightUnit)) entriesByUnit.set(entry.weightUnit, []);
+    entriesByUnit.get(entry.weightUnit).push(entry);
+  });
+  const charts = [];
+  const messages = [];
+
+  entriesByUnit.forEach((entries, unit) => {
+    const sessionCount = new Set(entries.map((entry) => entry.workoutIdentity)).size;
+    if (sessionCount < 2) {
+      messages.push(`${unit}: weights are recorded for only ${sessionCount} workout session; another session is needed for a history chart.`);
+      return;
+    }
+
+    const width = 640;
+    const height = 240;
+    const left = 64;
+    const right = 620;
+    const top = 24;
+    const bottom = 184;
+    const values = entries.map((entry) => entry.weight);
+    const minimum = Math.min(...values);
+    const maximum = Math.max(...values);
+    const valuePadding = maximum === minimum ? Math.max(maximum * 0.08, 1) : (maximum - minimum) * 0.12;
+    const domainMinimum = Math.max(0, minimum - valuePadding);
+    const domainMaximum = maximum + valuePadding;
+    const dateValues = entries.map((entry) => new Date(`${entry.date}T00:00:00`).getTime());
+    const dateMinimum = Math.min(...dateValues);
+    const dateMaximum = Math.max(...dateValues);
+    const entriesPerDate = new Map();
+    entries.forEach((entry) => entriesPerDate.set(entry.date, (entriesPerDate.get(entry.date) || 0) + 1));
+    const dateOffsets = new Map();
+    const pointMarkup = entries.map((entry, index) => {
+      const dateValue = dateValues[index];
+      const baseX = dateMaximum === dateMinimum
+        ? (left + right) / 2
+        : left + ((dateValue - dateMinimum) / (dateMaximum - dateMinimum)) * (right - left);
+      const offsetIndex = dateOffsets.get(entry.date) || 0;
+      dateOffsets.set(entry.date, offsetIndex + 1);
+      const sameDateCount = entriesPerDate.get(entry.date);
+      const dateOffset = sameDateCount > 1
+        ? (offsetIndex - (sameDateCount - 1) / 2) * 9
+        : 0;
+      const x = Math.max(left, Math.min(right, baseX + dateOffset));
+      const y = bottom - ((entry.weight - domainMinimum) / (domainMaximum - domainMinimum)) * (bottom - top);
+      const title = `${formatDate(entry.date)} · ${entry.weight} ${unit} · ${entry.sets} sets × ${entry.reps} reps`;
+      return `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="5" class="exercise-weight-point"><title>${escapeHTML(title)}</title></circle>`;
+    }).join("");
+    const gridMarkup = Array.from({ length: 4 }, (_, index) => {
+      const y = top + ((bottom - top) / 3) * index;
+      const value = domainMaximum - ((domainMaximum - domainMinimum) / 3) * index;
+      return `<g class="exercise-weight-gridline"><line x1="${left}" y1="${y.toFixed(2)}" x2="${right}" y2="${y.toFixed(2)}"></line><text x="${left - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${value.toFixed(value >= 10 ? 0 : 1)} ${unit}</text></g>`;
+    }).join("");
+    const chartLabel = `${movement} recorded weights in ${unit}. Each point is one recorded exercise entry, including repeated entries within a workout. Dates run from oldest to newest; only this unit is shown.`;
+    charts.push({
+      unit,
+      sessionCount,
+      markup: `<div class="exercise-weight-chart">
+        <h5>Recorded weight · ${unit}</h5>
+        <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHTML(chartLabel)}">
+          ${gridMarkup}
+          <line class="exercise-weight-axis" x1="${left}" y1="${bottom}" x2="${right}" y2="${bottom}"></line>
+          ${pointMarkup}
+          <text class="exercise-weight-date" x="${left}" y="${bottom + 24}">${escapeHTML(formatDate(entries[0].date))}</text>
+          <text class="exercise-weight-date" x="${right}" y="${bottom + 24}" text-anchor="end">${escapeHTML(formatDate(entries[entries.length - 1].date))}</text>
+        </svg>
+        <p>Each dot is an individual recorded entry; repeated entries in one session are shown separately.</p>
+      </div>`
+    });
+  });
+
+  return {
+    charts,
+    message: messages.join(" ")
+  };
+}
+
 function buildCoachReply(text, state = {}) {
   const goal = normalizePlanGoal(state.goal || state.planFocus || "balanced");
   const mode = normalizeMode(state.mode || "home");
   const goalLabel = { balanced: "balanced", cardio: "cardio", strength: "strength", mobility: "mobility" }[goal] || "balanced";
   const locationLabelText = mode === "gym" ? "at the gym" : "at home";
-  const archiveHint = Array.isArray(state.archivedActivity) && state.archivedActivity.length
-    ? "Earlier workout activity totals are preserved, but some workout details were cleared."
-    : "";
-  const detailedHistoryHint = summarizeWorkoutHistory(state.logs || []);
-  const historyHint = [detailedHistoryHint, archiveHint].filter(Boolean).join(" ");
   const pattern = analyzeWorkoutPattern(state.logs || [], state.archivedActivity || []);
+  const historyHint = summarizeWorkoutHistory(pattern);
   const contextLine = `You’ve set your focus to ${goalLabel} and usually train ${locationLabelText}.`;
 
   const responseRules = [
     {
       match: /beginner plan|beginner workout|make me a plan|routine/i, reply: ({ goal, mode, historyHint, pattern }) => {
-        const patternNote = pattern.patternSummary.startsWith("Your earlier workout details")
-          ? pattern.patternSummary
-          : pattern.dominant === "cardio"
-          ? "Your recent logs are cardio-heavy, so I’d balance them with mobility and a lighter strength day."
+        const patternNote = pattern.dominant === "cardio"
+          ? "If you want to balance recent cardio exercises, a gentle mobility block is one option."
           : pattern.dominant === "strength"
-            ? "Your recent logs are strength-heavy, so a recovery-friendly mobility block would help you keep progressing without overload."
+            ? "A comfortable recovery or mobility session could complement recent strength exercises."
             : pattern.dominant === "mobility"
-              ? "Your recent logs are mobility-focused, so a short strength block would add nice balance."
-              : "Your routine looks balanced. Keep the session gentle and consistent.";
-        const intro = historyHint ? `${historyHint} ${patternNote}` : `${patternNote} Let's keep it simple for your ${goal} goal.`;
+              ? "A short strength block could add variety if it fits your goal."
+              : pattern.dominant === "mixed"
+                ? "Choose a comfortable session that fits your goal and the mix of exercises you enjoy."
+                : pattern.dominant === "unknown"
+                  ? "There isn't enough exercise detail to infer a focus, so choose a comfortable session that fits your goal."
+                  : "There isn't eligible workout history to guide a focus yet. Start with a comfortable session.";
+        const intro = `${historyHint ? `${historyHint} ` : ""}${patternNote} Let's keep it simple for your ${goal} goal.`;
         return `${intro} Try this 15–20 minute session for ${mode === "gym" ? "the gym" : "home"}:\n\n1. Easy warm-up — 3 minutes\n2. Main movement block — 8–12 minutes\n3. Strength or cardio focus — 2 sets of 8–10\n4. Cool-down or stretch — 3 minutes\n\nKeep the effort easy to moderate, and stop early if you feel strained. I can make this even more specific if you want a ${goal} version.`;
       }
     },
@@ -4199,10 +4668,14 @@ if (typeof module !== "undefined" && module.exports) {
     createCanonicalPreferences,
     updateCanonicalPreferences,
     isValidDateKey,
+    normalizeWorkoutExercises,
+    getWorkoutLogExercises,
     normalizeWorkoutLog,
     normalizeWorkoutLogs,
     getFilteredWorkoutLogs,
     getWorkoutHistoryViewState,
+    getWorkoutHistoryDetails,
+    getWorkoutHistoryExerciseSummary,
     getCanonicalWorkoutLogs,
     getWorkoutActivityRecords,
     validateWorkoutLog,
@@ -4227,6 +4700,7 @@ if (typeof module !== "undefined" && module.exports) {
     refreshFutureScheduledTrainingPlanState,
     getScheduledWorkoutSession,
     getDailyTrainingPlanDisplay,
+    getDashboardWorkoutSelection,
     reconcileTrainingPlanCompletions,
     getTrainingPlanWeekSessions,
     completeTrainingPlanSession,
@@ -4264,6 +4738,8 @@ if (typeof module !== "undefined" && module.exports) {
     getTimerRemainingMilliseconds,
     getTimerRemainingSeconds,
     buildPerformanceSnapshot,
+    buildExerciseProgressHistory,
+    buildExerciseWeightCharts,
     getStats,
     calculateStreak,
     locationLabel,
@@ -4292,6 +4768,8 @@ if (typeof document !== "undefined") {
   let activeModalBackdrop = null;
   let activeModalOpener = null;
   let activeModalEscapeAction = null;
+  let exerciseProgressExpanded = false;
+  let selectedExerciseProgressKey = "";
   const modalFocusableSelector = [
     "a[href]",
     "button:not([disabled])",
@@ -4542,7 +5020,9 @@ if (typeof document !== "undefined") {
     if (!appData.setupComplete) openSetupModal(true);
   }
   $$(`[data-page]`).forEach(a => a.addEventListener("click", e => { e.preventDefault(); goTo(a.dataset.page) }));
-  $$(`[data-go]`).forEach(b => b.addEventListener("click", () => goTo(b.dataset.go)));
+  $$(`[data-go]`).forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.go && !b.dataset.startWorkout) goTo(b.dataset.go);
+  }));
   $$(`[data-open-setup]`).forEach(b => b.addEventListener("click", () => openSetupModal(!appData.setupComplete)));
   $("#mobileMenu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
   $("#sidebar .side-nav").addEventListener("wheel", event => {
@@ -5311,10 +5791,37 @@ if (typeof document !== "undefined") {
   function showBeginnerPlanReady({ notify = true, render = true } = {}) {
     const planLevel = normalizeTrainingLevel(appData.planLevel || appData.trainingLevel || "beginner");
     const selectedFocus = appData.planFocus || appData.goal || "balanced";
-    const recommended = createWorkoutDurationVariant(
-      getDailyRecommendedWorkout(planLevel, appData.mode || "home", selectedFocus, appData),
-      appData.sessionLength
-    );
+    const workoutSelection = getDashboardWorkoutSelection(appData.trainingPlan, {
+      ...appData,
+      planLevel
+    });
+    const recommended = workoutSelection.workout;
+    if (["rest", "completed"].includes(workoutSelection.type)) {
+      const { dailyDisplay } = workoutSelection;
+      const isRestDay = workoutSelection.type === "rest";
+      const nextWorkoutSummary = dailyDisplay.nextWorkoutSession && dailyDisplay.nextWorkout
+        ? ` Next workout: ${dailyDisplay.nextWorkout.title} on ${formatDate(dailyDisplay.nextWorkoutSession.date)}.`
+        : "";
+      const planLink = $("#dashboardPlanLink");
+
+      $("#heroTitle").textContent = isRestDay ? "Today is a rest day" : "Today's workout is complete";
+      $("#heroText").textContent = isRestDay
+        ? `Rest and recover.${nextWorkoutSummary}`
+        : `You completed ${dailyDisplay.workout?.title || "today's scheduled workout"}.${nextWorkoutSummary}`;
+      $("#heroEquipment").textContent = isRestDay ? "Rest and recover" : "Completed today";
+      if (planLink) {
+        planLink.innerHTML = "View your plan <span aria-hidden=\"true\">↗</span>";
+        delete planLink.dataset.startWorkout;
+        delete planLink.dataset.scheduledSessionId;
+      }
+
+      if (render) {
+        renderDailyPlan();
+        renderBeginnerPage();
+      }
+      return;
+    }
+
     if (!recommended) {
       const focusLabel = ({ balanced: "Balanced", cardio: "Cardio", strength: "Strength", mobility: "Mobility" })[
         normalizePlanGoal(selectedFocus)
@@ -5325,11 +5832,19 @@ if (typeof document !== "undefined") {
       if (scheduledWorkout) {
         $("#heroTitle").textContent = "Today's workout is set.";
         $("#heroText").textContent = `${scheduledWorkout.title} is in your plan today. No verified ${focusLabel.toLowerCase()} match fits your current setup. Choose another focus below or view today's workout.`;
-        if (planLink) planLink.innerHTML = "View today's workout <span aria-hidden=\"true\">↗</span>";
+        if (planLink) {
+          planLink.innerHTML = "View today's workout <span aria-hidden=\"true\">↗</span>";
+          planLink.dataset.startWorkout = scheduledWorkout.id;
+          planLink.dataset.scheduledSessionId = todayPlan.session.id;
+        }
       } else {
         $("#heroTitle").textContent = `No ${focusLabel.toLowerCase()} workout match right now.`;
         $("#heroText").textContent = getDailyWorkoutNoMatchMessage(selectedFocus, "below");
-        if (planLink) planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
+        if (planLink) {
+          planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
+          delete planLink.dataset.startWorkout;
+          delete planLink.dataset.scheduledSessionId;
+        }
       }
       $("#heroEquipment").textContent = appData.mode === "home" ? "⌂ At home" : "▦ At the gym";
       if (render) {
@@ -5343,11 +5858,23 @@ if (typeof document !== "undefined") {
     const prefix = `Your ${levelMeta.label.toLowerCase()} plan is ready.`;
 
     const planLink = $("#dashboardPlanLink");
-    if (planLink) planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
+    if (planLink) {
+      if (workoutSelection.scheduledSessionId) {
+        planLink.innerHTML = "View today's workout <span aria-hidden=\"true\">↗</span>";
+        planLink.dataset.startWorkout = recommended.id;
+        planLink.dataset.scheduledSessionId = workoutSelection.scheduledSessionId;
+      } else {
+        planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
+        delete planLink.dataset.startWorkout;
+        delete planLink.dataset.scheduledSessionId;
+      }
+    }
     $("#heroTitle").innerHTML = `${prefix}<br/><span style="font-size:0.75em;display:block;margin-top:6px;">${recommended.title}</span>`;
-    $("#heroText").textContent = `Start with ${recommended.title}. This ${recommended.duration}-minute ${goalLabel} session is designed for ${levelMeta.label.toLowerCase()} progress and a steady, realistic challenge.`;
+    $("#heroText").textContent = workoutSelection.scheduledSessionId
+      ? `${recommended.description} Scheduled for today: ${recommended.duration}-minute ${goalLabel} workout.`
+      : `Start with ${recommended.title}. This ${recommended.duration}-minute ${goalLabel} session is designed for ${levelMeta.label.toLowerCase()} progress and a steady, realistic challenge.`;
     const equipmentLabel = recommended.equipment || "Equipment varies";
-    $("#heroEquipment").textContent = `${appData.mode === "home" ? "⌂" : "▦"} ${equipmentLabel}`;
+    $("#heroEquipment").textContent = `${recommended.location === "home" ? "⌂" : "▦"} ${equipmentLabel}`;
     if (notify) showToast(`Your ${levelMeta.label.toLowerCase()} plan is ready. Start with ${recommended.title}.`);
     if (render) {
       renderDailyPlan();
@@ -5521,7 +6048,9 @@ if (typeof document !== "undefined") {
       : "";
     const startWorkoutChoice = isScheduledForToday
       ? workout
-      : createWorkoutDurationVariant(getDailyRecommendedWorkout(
+      : ["rest", "completed"].includes(dailyDisplay.type)
+        ? null
+        : createWorkoutDurationVariant(getDailyRecommendedWorkout(
         appData.planLevel || appData.trainingLevel || "beginner",
         appData.mode,
         appData.planFocus || appData.goal || "balanced",
@@ -5571,6 +6100,10 @@ if (typeof document !== "undefined") {
         <strong>${isScheduledForToday ? `${workout.duration} min` : escapeHTML(planSummary)}</strong>
         ${isScheduledForToday
           ? `<button class="primary-button compact-plan" type="button" data-start-workout="${escapeHTML(workout.id)}" data-scheduled-session-id="${escapeHTML(dailyDisplay.session.id)}">Start workout <span aria-hidden="true">↗</span></button>`
+          : dailyDisplay.type === "rest"
+            ? '<span class="plan-unavailable">Rest day</span>'
+            : dailyDisplay.type === "completed"
+              ? '<span class="plan-unavailable">Workout complete</span>'
           : startWorkoutChoice
             ? `<button class="primary-button compact-plan" type="button" data-start-workout="${escapeHTML(startWorkoutChoice.id)}" data-planned-duration="${startWorkoutChoice.duration}">Start workout <span aria-hidden="true">↗</span></button>`
             : `<span class="plan-unavailable">${escapeHTML(getDailyWorkoutNoMatchMessage(appData.planFocus || appData.goal || "balanced"))}</span>`}
@@ -5640,9 +6173,8 @@ if (typeof document !== "undefined") {
       const location = escapeHTML(locationLabel(log.location));
       const duration = `${Number(log.duration)} min`;
       const feeling = escapeHTML(log.feeling);
-      const exerciseDetails = log.movement
-        ? `${escapeHTML(log.movement)} · ${Number(log.sets)} × ${Number(log.reps)}${Number(log.weight) > 0 ? ` · ${Number(log.weight)} ${log.weightUnit === "lb" ? "lb" : "kg"}` : ""}`
-        : "—";
+      const exerciseSummary = getWorkoutHistoryExerciseSummary(log);
+      const renderedExerciseSummary = escapeHTML(exerciseSummary || "—");
       return {
         row: `
           <tr>
@@ -5651,10 +6183,11 @@ if (typeof document !== "undefined") {
             <td><span class="location-pill">${location}</span></td>
             <td>${duration}</td>
             <td><span class="feeling-dot"></span>${feeling}</td>
-            <td>${exerciseDetails}</td>
+            <td>${renderedExerciseSummary}</td>
             <td>
               <div class="table-actions">
-                <button type="button" class="table-action edit" data-edit-log="${log.id}">Edit</button>
+                <button type="button" class="table-action details" data-view-log="${log.id}">View details</button>
+                <button type="button" class="table-action edit" data-edit-log="${log.id}">Correct</button>
                 <button type="button" class="table-action delete" data-delete-log="${log.id}">Delete</button>
               </div>
             </td>
@@ -5676,11 +6209,12 @@ if (typeof document !== "undefined") {
               <div><span class="history-card-label">Feeling</span><span class="history-card-feeling"><span class="feeling-dot"></span>${feeling}</span></div>
             </div>
             <div class="history-card-exercise">
-              <span class="history-card-label">Exercise details</span>
-              <p>${exerciseDetails === "—" ? "No exercise details recorded." : exerciseDetails}</p>
+              <span class="history-card-label">Exercises</span>
+              <p>${exerciseSummary ? renderedExerciseSummary : "No exercise details recorded."}</p>
             </div>
             <div class="history-card-actions">
-              <button type="button" class="table-action edit" data-edit-log="${log.id}" aria-label="Edit ${name}">Edit</button>
+              <button type="button" class="table-action details" data-view-log="${log.id}" aria-label="View details for ${name}">View details</button>
+              <button type="button" class="table-action edit" data-edit-log="${log.id}" aria-label="Correct ${name}">Correct</button>
               <button type="button" class="table-action delete" data-delete-log="${log.id}" aria-label="Delete ${name}">Delete</button>
             </div>
           </article>`
@@ -5709,6 +6243,173 @@ if (typeof document !== "undefined") {
     renderWorkoutHistory();
   }
 
+  function openWorkoutDetails(logId) {
+    const log = appData.logs.find((item) => Number(item.id) === Number(logId));
+    const details = getWorkoutHistoryDetails(log);
+    if (!log || !details) {
+      showToast("This workout is no longer in your history. Refresh and try again.");
+      return;
+    }
+
+    $("#workoutDetailsName").textContent = details.name;
+    $("#workoutDetailsDate").textContent = formatDate(details.date);
+    $("#workoutDetailsDuration").textContent = details.duration === null ? "Not recorded" : `${details.duration} min`;
+    $("#workoutDetailsLocation").textContent = details.location;
+    $("#workoutDetailsFeeling").textContent = details.feeling;
+    $("#workoutDetailsNotes").textContent = details.notes;
+    $("#workoutDetailsNotesSection").hidden = !details.notes;
+    $("#workoutDetailsExerciseList").innerHTML = details.exercises.map((exercise) => `
+      <article class="workout-detail-exercise">
+        <h4>${escapeHTML(exercise.name)}</h4>
+        <div class="workout-detail-exercise-measures">
+          <span>${exercise.sets} ${exercise.sets === 1 ? "set" : "sets"}</span>
+          <span>${exercise.reps} ${exercise.reps === 1 ? "rep" : "reps"} per set</span>
+          ${exercise.weight > 0 ? `<span>${exercise.weight} ${exercise.weightUnit}</span>` : ""}
+        </div>
+        ${exercise.notes ? `<p>${escapeHTML(exercise.notes)}</p>` : ""}
+      </article>
+    `).join("");
+    const exerciseEmpty = $("#workoutDetailsExerciseEmpty");
+    const exerciseRecorded = $("#workoutDetailsExerciseRecorded");
+    exerciseEmpty.hidden = details.exercises.length > 0;
+    exerciseRecorded.hidden = details.exercises.length === 0;
+
+    const modal = $("#workoutDetailsModal");
+    modal.querySelector("[data-detail-edit]").dataset.detailEdit = String(log.id);
+    modal.querySelector("[data-detail-delete]").dataset.detailDelete = String(log.id);
+    showAccessibleModal(modal, $("#closeWorkoutDetails"), closeWorkoutDetailsModal);
+  }
+
+  function closeWorkoutDetailsModal(restoreFocus = true) {
+    hideAccessibleModal($("#workoutDetailsModal"), restoreFocus);
+  }
+
+  function handleDeleteWorkoutLog(logId, focusHistory = false, closeDetails = false) {
+    if (!window.confirm("Delete this workout from history? This cannot be undone.")) return false;
+    if (closeDetails) closeWorkoutDetailsModal(false);
+    const result = deleteWorkoutLogFromState(appData, logId, saveData);
+    if (!result.success) {
+      if (result.error === "missing-log") showToast("This workout is no longer in your history. Refresh and try again.");
+      renderProgress();
+      if (focusHistory) $("#historySearch").focus();
+      return false;
+    }
+    renderProgress();
+    renderDailyPlan();
+    renderBeginnerPage();
+    showToast("Workout removed.");
+    if (focusHistory) $("#historySearch").focus();
+    return true;
+  }
+
+  function renderExerciseProgressPanel(focusTarget = null) {
+    const performanceSnapshot = $("#performanceSnapshot");
+    if (!performanceSnapshot) return;
+
+    const performance = buildPerformanceSnapshot(appData.logs);
+    const historyGroups = buildExerciseProgressHistory(appData.logs);
+    const historyByKey = new Map(historyGroups.map((group) => [group.key, group]));
+    const snapshotKeys = new Set(performance.movements.map((item) => item.movement.trim().toLowerCase()));
+    const summaries = [
+      ...performance.movements,
+      ...historyGroups
+        .filter((group) => !snapshotKeys.has(group.key))
+        .map((group) => {
+          const latest = group.history[group.history.length - 1];
+          const previous = latest.weight !== null
+          ? [...group.history].reverse().find((entry) => entry.date < latest.date
+              && entry.weight !== null && entry.weightUnit === latest.weightUnit)
+            : null;
+          return {
+            movement: group.movement,
+            sets: latest.sets,
+            reps: latest.reps,
+            weight: latest.weight || 0,
+            weightUnit: latest.weightUnit || "kg",
+            date: latest.date,
+            previousWeight: previous ? previous.weight : null,
+            recordCount: group.recordCount
+          };
+        })
+    ];
+    if (!historyByKey.has(selectedExerciseProgressKey)) selectedExerciseProgressKey = "";
+
+    if (!performance.movementCount) {
+      performanceSnapshot.innerHTML = appData.archivedActivity.length
+        ? `<p class="performance-empty">Workout totals and dates are preserved, but exercise details from cleared logs cannot be shown here.</p>`
+        : `<p class="performance-empty">Add an exercise, sets, and reps when logging a session to see your training progress here. Tracking is optional.</p>`;
+      return;
+    }
+
+    const visibleSummaries = exerciseProgressExpanded ? summaries : summaries.slice(0, 4);
+    const selected = historyByKey.get(selectedExerciseProgressKey);
+    const chart = selected ? buildExerciseWeightCharts(selected.history, selected.movement) : null;
+    const historyMarkup = selected
+      ? `<section class="exercise-progress-details" id="selectedExerciseDetails" aria-live="polite">
+          <div class="exercise-progress-details-heading">
+            <div><h4>${escapeHTML(selected.movement)}</h4><p>${selected.recordCount} distinct workout ${selected.recordCount === 1 ? "session" : "sessions"}</p></div>
+          </div>
+          <ol class="exercise-progress-history">
+            ${selected.history.map((entry, index) => {
+              const isNewest = index === selected.history.length - 1;
+              const recordedWeight = entry.weight !== null ? `${entry.weight} ${entry.weightUnit}` : "";
+              return `<li class="exercise-progress-history-entry${isNewest ? " is-newest" : ""}">
+                <div class="exercise-progress-history-date"><strong>${escapeHTML(formatDate(entry.date))}</strong>${isNewest ? '<span>Newest</span>' : ""}</div>
+                <p>${entry.sets} ${entry.sets === 1 ? "set" : "sets"} × ${entry.reps} ${entry.reps === 1 ? "rep" : "reps"}${recordedWeight ? ` · ${escapeHTML(recordedWeight)}` : ""}</p>
+                ${entry.notes ? `<p class="exercise-progress-entry-notes">${escapeHTML(entry.notes)}</p>` : ""}
+              </li>`;
+            }).join("")}
+          </ol>
+          <div class="exercise-progress-charts" aria-label="Recorded exercise weight history">
+            ${chart.charts.map((unitChart) => unitChart.markup).join("")}
+            ${chart.message ? `<p class="performance-empty">${escapeHTML(chart.message)}</p>` : ""}
+          </div>
+        </section>`
+      : `<div class="exercise-progress-details exercise-progress-details-empty" id="selectedExerciseDetails" aria-live="polite">Select an exercise to view its recorded history.</div>`;
+
+    performanceSnapshot.innerHTML = `
+      <div class="performance-totals">
+        <span>${performance.movementCount} movement${performance.movementCount === 1 ? "" : "s"} tracked</span>
+        <span>${performance.totalSets} sets · ${performance.totalReps} reps logged</span>
+      </div>
+      <div class="performance-movements" role="group" aria-label="Recorded exercises, ordered by most recent activity">
+        ${visibleSummaries.map((item) => {
+          const key = item.movement.trim().toLowerCase();
+          const load = item.weight > 0 ? ` · ${item.weight} ${item.weightUnit}` : "";
+          const change = item.previousWeight !== null && item.weight > item.previousWeight
+            ? " · Load increased"
+            : item.previousWeight !== null && item.weight < item.previousWeight
+              ? " · Load adjusted"
+              : "";
+          const isSelected = selectedExerciseProgressKey === key;
+          return `<button type="button" class="performance-movement${isSelected ? " is-selected" : ""}" data-exercise-progress-select="${escapeHTML(key)}" aria-pressed="${isSelected}" aria-controls="selectedExerciseDetails" aria-label="Select ${escapeHTML(item.movement)}, recorded in ${item.recordCount} ${item.recordCount === 1 ? "workout session" : "workout sessions"}">
+            <strong>${escapeHTML(item.movement)}</strong>
+            <span>${item.sets} × ${item.reps} reps${escapeHTML(load)}</span>
+            <small>${escapeHTML(formatDate(item.date))}${escapeHTML(change)}</small>
+            <small class="performance-session-count">${item.recordCount} ${item.recordCount === 1 ? "session" : "sessions"}</small>
+          </button>`;
+        }).join("")}
+      </div>
+      ${summaries.length > 4
+        ? `<div class="performance-list-controls"><button type="button" class="secondary-button" data-exercise-progress-toggle aria-expanded="${exerciseProgressExpanded}" aria-controls="performanceExerciseList">${exerciseProgressExpanded ? "Show Less" : "View All Exercises"}</button></div>`
+        : ""}
+      ${appData.archivedActivity.length
+        ? '<p class="performance-empty">Exercise details from cleared logs are not included in this movement breakdown.</p>'
+        : ""}
+      ${historyMarkup}
+    `;
+
+    const movementList = performanceSnapshot.querySelector(".performance-movements");
+    if (movementList) movementList.id = "performanceExerciseList";
+    if (focusTarget?.type === "toggle") {
+      performanceSnapshot.querySelector("[data-exercise-progress-toggle]")?.focus();
+    } else if (focusTarget?.type === "selection") {
+      [...performanceSnapshot.querySelectorAll("[data-exercise-progress-select]")]
+        .find((button) => button.dataset.exerciseProgressSelect === focusTarget.key)
+        ?.focus();
+    }
+  }
+
   function renderProgress({ preserveTrainingPlan = false } = {}) {
     if (!preserveTrainingPlan) syncTrainingProfile();
     renderLevelPlan({ markPastSessions: !preserveTrainingPlan });
@@ -5735,7 +6436,6 @@ if (typeof document !== "undefined") {
     const habitSummary = $("#habitSummary");
     const habitCalendar = $("#habitCalendar");
     const achievementGrid = $("#achievementGrid");
-    const performanceSnapshot = $("#performanceSnapshot");
     const exportHistoryButton = $("#exportHistory");
     const clearHistoryButton = $("#clearHistory");
     const milestone = buildMilestoneStatus(appData.logs, new Date(), appData.archivedActivity);
@@ -5919,27 +6619,7 @@ if (typeof document !== "undefined") {
       `);
     if (insightGrid) insightGrid.innerHTML = insightMarkup.join("");
     if (dashboardInsight) dashboardInsight.innerHTML = insightMarkup[0] || "";
-    if (performanceSnapshot) {
-      const performance = buildPerformanceSnapshot(appData.logs);
-      performanceSnapshot.innerHTML = performance.movementCount
-        ? `<div class="performance-totals"><span>${performance.movementCount} movement${performance.movementCount === 1 ? "" : "s"} tracked</span><span>${performance.totalSets} sets · ${performance.totalReps} reps logged</span></div>
-          <div class="performance-movements">${performance.movements.map((item) => {
-            const load = item.weight > 0 ? ` · ${item.weight} ${item.weightUnit}` : "";
-            const change = item.previousWeight !== null && item.weight > item.previousWeight
-              ? " · Load increased"
-              : item.previousWeight !== null && item.weight < item.previousWeight
-                ? " · Load adjusted"
-                : "";
-            return `<article class="performance-movement">
-              <strong>${escapeHTML(item.movement)}</strong>
-              <span>${item.sets} × ${item.reps} reps${load}</span>
-              <small>${escapeHTML(formatDate(item.date))}${change}</small>
-            </article>`;
-          }).join("")}</div>${appData.archivedActivity.length ? '<p class="performance-empty">Exercise details from cleared logs are not included in this movement breakdown.</p>' : ""}`
-        : appData.archivedActivity.length
-          ? `<p class="performance-empty">Workout totals and dates are preserved, but movement, sets, reps, and weights from cleared logs cannot be shown here.</p>`
-          : `<p class="performance-empty">Add an exercise, sets, and reps when logging a session to see your training progress here. Tracking is optional.</p>`;
-    }
+    renderExerciseProgressPanel();
     if (exportHistoryButton) exportHistoryButton.disabled = false;
     if (clearHistoryButton) clearHistoryButton.disabled = appData.logs.length === 0;
     renderWorkoutHistory();
@@ -5953,6 +6633,82 @@ if (typeof document !== "undefined") {
         : `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     } while (appData.logs.some((log) => log.sessionId === candidate));
     return candidate;
+  }
+
+  function createLogExerciseRow(exercise = {}) {
+    const row = document.createElement("div");
+    row.className = "log-exercise-entry";
+    row.innerHTML = `
+      <div class="log-exercise-entry-heading">
+        <strong>Exercise</strong>
+        <button type="button" class="log-exercise-remove" data-remove-log-exercise aria-label="Remove exercise">Remove</button>
+      </div>
+      <label>Exercise name
+        <input type="text" data-log-exercise-name maxlength="60" placeholder="e.g. Goblet squat" autocomplete="off">
+      </label>
+      <div class="form-row log-exercise-measures">
+        <label>Sets
+          <input type="number" data-log-exercise-sets min="1" max="99" step="1" inputmode="numeric" placeholder="e.g. 3">
+        </label>
+        <label>Reps per set
+          <input type="number" data-log-exercise-reps min="1" max="999" step="1" inputmode="numeric" placeholder="e.g. 8">
+        </label>
+      </div>
+      <div class="form-row log-exercise-load">
+        <label>Weight (optional)
+          <input type="number" data-log-exercise-weight min="0" max="9999" step="0.5" inputmode="decimal" placeholder="Optional">
+        </label>
+        <label>Unit
+          <select data-log-exercise-unit>
+            <option value="kg">kg</option>
+            <option value="lb">lb</option>
+          </select>
+        </label>
+      </div>
+      <label>Exercise notes (optional)
+        <textarea data-log-exercise-notes rows="2" maxlength="1000" placeholder="Optional notes for this movement"></textarea>
+      </label>
+    `;
+    if (exercise.id !== undefined && exercise.id !== null) {
+      row.dataset.exerciseId = String(exercise.id);
+    }
+    row.querySelector("[data-log-exercise-name]").value = String(exercise.name || "");
+    row.querySelector("[data-log-exercise-sets]").value = exercise.sets ? String(exercise.sets) : "";
+    row.querySelector("[data-log-exercise-reps]").value = exercise.reps ? String(exercise.reps) : "";
+    row.querySelector("[data-log-exercise-weight]").value = exercise.weight ? String(exercise.weight) : "";
+    row.querySelector("[data-log-exercise-unit]").value = exercise.weightUnit === "lb" ? "lb" : "kg";
+    row.querySelector("[data-log-exercise-notes]").value = typeof exercise.notes === "string" ? exercise.notes : "";
+    return row;
+  }
+
+  function renderLogExerciseRows(exercises = []) {
+    const list = $("#logExerciseList");
+    list.replaceChildren();
+    (exercises.length ? exercises : [{}]).forEach((exercise) => {
+      list.append(createLogExerciseRow(exercise));
+    });
+  }
+
+  function collectLogExerciseValues() {
+    return $$("#logExerciseList .log-exercise-entry").map((row) => {
+      const weight = row.querySelector("[data-log-exercise-weight]").value.trim();
+      const exercise = {
+        name: row.querySelector("[data-log-exercise-name]").value.trim(),
+        sets: row.querySelector("[data-log-exercise-sets]").value.trim(),
+        reps: row.querySelector("[data-log-exercise-reps]").value.trim(),
+        weight,
+        weightUnit: row.querySelector("[data-log-exercise-unit]").value,
+        notes: row.querySelector("[data-log-exercise-notes]").value.trim()
+      };
+      if (row.dataset.exerciseId) exercise.id = row.dataset.exerciseId;
+      return exercise;
+    });
+  }
+
+  function setLogValidationMessage(message = "") {
+    const validationMessage = $("#logValidationMessage");
+    validationMessage.textContent = message;
+    validationMessage.hidden = !message;
   }
 
   function openLogModal(w = null, logId = null, guidedElapsedSeconds = null, scheduledSessionId = null) {
@@ -6027,11 +6783,6 @@ if (typeof document !== "undefined") {
       durationConfirmation.textContent = hasGuidedDuration
         ? `Tracked workout time: ${formatWorkoutElapsedTime(trackedElapsedSeconds)}. Confirm or adjust the duration below before saving.`
         : "";
-      $("#logMovement").value = "";
-      $("#logSets").value = "";
-      $("#logReps").value = "";
-      $("#logWeight").value = "";
-      $("#logWeightUnit").value = "kg";
     } else if (log) {
       editingLogId = Number(log.id);
       $("#logName").value = log.name;
@@ -6039,22 +6790,19 @@ if (typeof document !== "undefined") {
       $("#logDuration").value = log.duration;
       $("#logFeeling").value = log.feeling || "Good";
       $("#logDate").value = log.date;
-      $("#logMovement").value = log.movement || "";
-      $("#logSets").value = log.sets || "";
-      $("#logReps").value = log.reps || "";
-      $("#logWeight").value = log.weight || "";
-      $("#logWeightUnit").value = log.weightUnit === "lb" ? "lb" : "kg";
     } else {
       editingLogId = null;
       $("#logName").value = "";
       $("#logLocation").value = locationLabel(appData.mode);
       $("#logDuration").value = 20;
-      $("#logMovement").value = "";
-      $("#logSets").value = "";
-      $("#logReps").value = "";
-      $("#logWeight").value = "";
-      $("#logWeightUnit").value = "kg";
     }
+
+    const existingExercises = log && Array.isArray(log.exercises)
+      ? normalizeWorkoutExercises(log.exercises)
+      : [];
+    renderLogExerciseRows(existingExercises.length ? existingExercises : getWorkoutLogExercises(log));
+    $("#logNotes").value = typeof log?.notes === "string" ? log.notes : "";
+    setLogValidationMessage();
 
     if (editingLogId === null) {
       $("#logFeeling").value = "Good";
@@ -6063,9 +6811,9 @@ if (typeof document !== "undefined") {
 
     $("#modalTitle").textContent = hasGuidedDuration
       ? "Workout Complete"
-      : editingLogId !== null ? "Edit workout" : "Log a workout";
+      : editingLogId !== null ? "Correct Record" : "Log a workout";
     $("#saveLogButton").innerHTML = editingLogId !== null
-      ? "Update workout <span>✓</span>"
+      ? "Save correction <span>✓</span>"
       : hasGuidedDuration ? "Save Workout <span>✓</span>" : "Save workout <span>✓</span>";
     $("#cancelLog").textContent = hasGuidedDuration && activeSession?.status === "completed"
       ? "Discard workout"
@@ -6169,6 +6917,9 @@ if (typeof document !== "undefined") {
   }
 
   function closeLogModal() {
+    logSubmissionInProgress = false;
+    $("#saveLogButton").disabled = false;
+    setLogValidationMessage();
     editingLogId = null;
     logPlanLevel = null;
     logWorkoutId = null;
@@ -6347,19 +7098,47 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    const exerciseProgressButton = event.target.closest("[data-exercise-progress-select]");
+    if (exerciseProgressButton) {
+      selectedExerciseProgressKey = exerciseProgressButton.dataset.exerciseProgressSelect || "";
+      renderExerciseProgressPanel({
+        type: "selection",
+        key: selectedExerciseProgressKey
+      });
+      return;
+    }
+
+    const exerciseProgressToggle = event.target.closest("[data-exercise-progress-toggle]");
+    if (exerciseProgressToggle) {
+      exerciseProgressExpanded = !exerciseProgressExpanded;
+      renderExerciseProgressPanel({ type: "toggle" });
+      return;
+    }
+
     const deleteButton = event.target.closest("[data-delete-log]");
     if (deleteButton) {
-      const logId = Number(deleteButton.dataset.deleteLog);
-      const result = deleteWorkoutLogFromState(appData, logId, saveData);
-      if (!result.success) {
-        if (result.error === "missing-log") showToast("This workout is no longer in your history. Refresh and try again.");
-        renderProgress();
-        return;
-      }
-      renderProgress();
-      renderDailyPlan();
-      renderBeginnerPage();
-      showToast("Workout removed.");
+      handleDeleteWorkoutLog(Number(deleteButton.dataset.deleteLog));
+      return;
+    }
+
+    const detailEditButton = event.target.closest("[data-detail-edit]");
+    if (detailEditButton) {
+      const log = appData.logs.find((item) => Number(item.id) === Number(detailEditButton.dataset.detailEdit));
+      closeWorkoutDetailsModal();
+      if (log) openLogModal(log);
+      return;
+    }
+
+    const detailDeleteButton = event.target.closest("[data-detail-delete]");
+    if (detailDeleteButton) {
+      const logId = Number(detailDeleteButton.dataset.detailDelete);
+      handleDeleteWorkoutLog(logId, true, true);
+      return;
+    }
+
+    const detailsButton = event.target.closest("[data-view-log]");
+    if (detailsButton) {
+      openWorkoutDetails(Number(detailsButton.dataset.viewLog));
       return;
     }
 
@@ -6376,6 +7155,28 @@ if (typeof document !== "undefined") {
   $("#openLog").addEventListener("click", () => openLogModal());
   $("#emptyLogButton").addEventListener("click", () => openLogModal());
   $("#closeModal").addEventListener("click", closeLogModal);
+  $("#addLogExercise").addEventListener("click", () => {
+    $("#logExerciseList").append(createLogExerciseRow());
+    setLogValidationMessage();
+    $("#logExerciseList .log-exercise-entry:last-child [data-log-exercise-name]").focus();
+  });
+  $("#logExerciseList").addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-remove-log-exercise]");
+    if (!removeButton) return;
+    const row = removeButton.closest(".log-exercise-entry");
+    const focusTarget = row.nextElementSibling?.querySelector("[data-log-exercise-name]")
+      || row.previousElementSibling?.querySelector("[data-log-exercise-name]")
+      || $("#addLogExercise");
+    row.remove();
+    setLogValidationMessage();
+    focusTarget.focus();
+  });
+  $("#logForm").addEventListener("input", () => setLogValidationMessage());
+  $("#logForm").addEventListener("change", () => setLogValidationMessage());
+  $("#closeWorkoutDetails").addEventListener("click", () => closeWorkoutDetailsModal());
+  $("#workoutDetailsModal").addEventListener("click", (event) => {
+    if (event.target === $("#workoutDetailsModal")) closeWorkoutDetailsModal();
+  });
   $("#logModal").addEventListener("click", (event) => {
     if (event.target === $("#logModal")) closeLogModal();
   });
@@ -6389,26 +7190,27 @@ if (typeof document !== "undefined") {
   });
   $("#logForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    const movement = $("#logMovement").value.trim();
-    const setsRaw = $("#logSets").value.trim();
-    const repsRaw = $("#logReps").value.trim();
-    const weightRaw = $("#logWeight").value.trim();
+    if (logSubmissionInProgress) return;
+    const exercises = collectLogExerciseValues();
+    const notes = $("#logNotes").value.trim();
     const rawPayload = {
       name: $("#logName").value,
       location: $("#logLocation").value,
       duration: $("#logDuration").value,
       feeling: $("#logFeeling").value,
       date: $("#logDate").value,
-      movement,
-      sets: setsRaw,
-      reps: repsRaw,
-      weight: weightRaw
+      exercises,
+      notes
     };
     const validation = validateWorkoutLog(rawPayload);
     if (!validation.valid) {
+      setLogValidationMessage(validation.error);
       showToast(validation.error);
       return;
     }
+    const normalizedExercises = normalizeWorkoutExercises(exercises);
+    const firstExercise = normalizedExercises[0] || null;
+    const wasEditing = editingLogId !== null;
     const payload = {
       name: rawPayload.name.trim(),
       location: normalizeLocation($("#logLocation").value),
@@ -6418,15 +7220,18 @@ if (typeof document !== "undefined") {
       planLevel: logPlanLevel || normalizeTrainingLevel(appData.planLevel || appData.trainingLevel || "beginner"),
       workoutId: logWorkoutId,
       scheduledSessionId: logScheduledSessionId,
-      movement,
-      sets: setsRaw ? Number(setsRaw) : 0,
-      reps: repsRaw ? Number(repsRaw) : 0,
-      weight: weightRaw ? Number(weightRaw) : 0,
-      weightUnit: $("#logWeightUnit").value === "lb" ? "lb" : "kg",
+      movement: firstExercise?.name || "",
+      sets: firstExercise?.sets || 0,
+      reps: firstExercise?.reps || 0,
+      weight: firstExercise?.weight || 0,
+      weightUnit: firstExercise?.weightUnit || "kg",
+      exercises: normalizedExercises,
+      ...(notes || wasEditing ? { notes } : {}),
       sessionId: logSessionId
     };
 
-    const wasEditing = editingLogId !== null;
+    logSubmissionInProgress = true;
+    $("#saveLogButton").disabled = true;
     const completedSessionToClear = !wasEditing
       && appData.activeWorkoutSession?.status === "completed"
       && appData.activeWorkoutSession.sessionId === logSessionId
@@ -6447,11 +7252,21 @@ if (typeof document !== "undefined") {
         showToast("This workout session has already been saved.");
         closeLogModal();
       } else if (result.error === "missing-log") {
+        logSubmissionInProgress = false;
+        $("#saveLogButton").disabled = false;
         showToast("This workout is no longer in your history. Refresh and try again.");
       } else if (result.error === "missing-session-id") {
+        logSubmissionInProgress = false;
+        $("#saveLogButton").disabled = false;
         showToast("This workout form is no longer active. Reopen it to save.");
       } else if (result.error === "session-unavailable" || result.error === "session-already-completed") {
+        logSubmissionInProgress = false;
+        $("#saveLogButton").disabled = false;
         showToast("This scheduled workout has already been completed or is no longer available.");
+      } else {
+        logSubmissionInProgress = false;
+        $("#saveLogButton").disabled = false;
+        showToast("The workout could not be saved. Your history was not changed.");
       }
       renderProgress();
       return;

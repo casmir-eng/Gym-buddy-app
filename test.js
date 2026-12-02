@@ -8,7 +8,9 @@ getDefaultTrainingDays, getSessionLengthOptions, getDefaultSessionLength,
 resolveEquipmentInventorySelection, updateCanonicalPreferences,
 normalizeEquipmentName, normalizeEquipmentInventory, hasEquipment, checkRequiredEquipment,
 evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
-    isValidDateKey, normalizeWorkoutLog, normalizeWorkoutLogs, getFilteredWorkoutLogs, getWorkoutHistoryViewState,
+    isValidDateKey, normalizeWorkoutExercises, getWorkoutLogExercises, normalizeWorkoutLog, normalizeWorkoutLogs,
+    getFilteredWorkoutLogs, getWorkoutHistoryViewState,
+    getWorkoutHistoryDetails, getWorkoutHistoryExerciseSummary,
     getCanonicalWorkoutLogs, validateWorkoutLog, getStats, calculateStreak, getLevelChangeSuggestion,
     getFitnessAssessmentResult, getRecentConsistencyScore, getAssessmentTiming,
     updateLogById, deleteLogById, buildDailyPlan, buildCoachReply, buildProgressInsights, buildNextRecommendation,
@@ -20,6 +22,7 @@ evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     getLocalWeekStartDateKey, normalizeTrainingPlan, generateTrainingPlan, initializeTrainingPlanState,
     refreshFutureScheduledTrainingPlanState,
     getScheduledWorkoutSession, getDailyTrainingPlanDisplay, reconcileTrainingPlanCompletions,
+    getDashboardWorkoutSelection,
     getTrainingPlanWeekSessions, completeTrainingPlanSession, reopenTrainingPlanSession,
     commitWorkoutLogToState, deleteWorkoutLogFromState, reopenSessionsForDeletedLogs,
     archiveWorkoutActivity, clearWorkoutHistoryState, buildCompleteDataExport, getWorkoutActivityRecords,
@@ -34,9 +37,12 @@ evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     pauseActiveWorkoutSession, resumeActiveWorkoutSession,
     completeActiveWorkoutSession, formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds, getTimerRemainingSeconds,
-    buildPerformanceSnapshot, tutorials,
+    buildPerformanceSnapshot, buildExerciseProgressHistory, buildExerciseWeightCharts, tutorials,
     getExerciseImageUrl, getTutorialImageFrames, getWorkoutImagePath, getExerciseImagePath,
     createWorkoutDurationVariant } = require('./script.js');
+
+const phase102Today = new Date();
+const phase102TodayKey = `${phase102Today.getFullYear()}-${String(phase102Today.getMonth() + 1).padStart(2, '0')}-${String(phase102Today.getDate()).padStart(2, '0')}`;
 
 const workoutImageIds = [
     'home-foundation', 'home-equipment-balanced', 'home-beginner-strength', 'home-cardio', 'home-mobility',
@@ -398,16 +404,128 @@ const normalizedLegacyLogs = normalizeWorkoutLogs([
     { id: 7, name: '  Legacy workout  ', duration: '25', date: '2026-10-28', legacyField: 'kept' },
     { id: 7, name: 'Invalid legacy entry', duration: 'not-a-number', date: 'invalid-date' },
     null
-], '2026-10-28');
+]);
 assert.equal(normalizedLegacyLogs.length, 3, 'Normalization preserves every stored log row.');
 assert.equal(normalizedLegacyLogs[0].name, 'Legacy workout');
 assert.equal(normalizedLegacyLogs[0].duration, 25);
 assert.equal(normalizedLegacyLogs[0].legacyField, 'kept');
+assert.equal(Object.prototype.hasOwnProperty.call(normalizedLegacyLogs[0], 'exercises'), false,
+    'Legacy records are not unnecessarily migrated to the new exercise array.');
+assert.equal(Object.prototype.hasOwnProperty.call(normalizedLegacyLogs[0], 'notes'), false,
+    'Legacy records do not gain optional notes unless notes were stored.');
 assert.notEqual(normalizedLegacyLogs[0].id, normalizedLegacyLogs[1].id, 'Duplicate stored IDs are repaired.');
 assert.equal(normalizedLegacyLogs[1].duration, 0);
 assert.equal(normalizedLegacyLogs[1].date, 'invalid-date');
-assert.equal(normalizedLegacyLogs[2].date, '2026-10-28');
-assert.equal(normalizeWorkoutLog({ duration: -5 }, 0, '2026-10-28').duration, 0);
+assert.equal(normalizedLegacyLogs[2].date, '');
+assert.equal(normalizeWorkoutLog({ duration: -5 }).duration, 0);
+const undatedLogVariants = normalizeWorkoutLogs([
+    { id: 710, duration: 20 },
+    { id: 711, duration: 20, date: null },
+    { id: 712, duration: 20, date: '' },
+    { id: 713, duration: 20, date: '   ' }
+]);
+assert.deepEqual(undatedLogVariants.map(log => log.date), ['', '', '', ''],
+'Missing, null, empty, and whitespace-only dates remain undated during normalization.');
+assert.equal(normalizeWorkoutLog({
+    id: 714, duration: 20, date: 'not-a-date'
+}).date, 'not-a-date', 'Malformed non-empty date values remain available for review.');
+assert.equal(normalizeWorkoutLog({
+    id: 715, duration: 20, date: '2026-10-26'
+}).date, '2026-10-26', 'Valid historical dates remain unchanged.');
+assert.equal(normalizeWorkoutLog({
+    id: 716, duration: 20, date: '2099-01-01'
+}).date, '2099-01-01', 'Valid future dates remain preserved by normalization.');
+const multiExerciseWorkout = normalizeWorkoutLog({
+    id: 740,
+    name: 'Strength session',
+    location: 'home',
+    duration: 35,
+    feeling: 'Good',
+    date: '2026-10-28',
+    planLevel: 'beginner',
+    workoutId: 'home-beginner-strength',
+    scheduledSessionId: 'scheduled-740',
+    sessionId: 'session-740',
+    exercises: [
+        { id: 'squat', name: 'Goblet squat', sets: '3', reps: '8', weight: '12.5', weightUnit: 'kg', notes: 'Controlled reps' },
+        { id: 'push-up', name: 'Push-up', sets: 2, reps: 10 }
+    ],
+    notes: '  Felt strong  '
+}, 0, '2026-10-28');
+assert.deepEqual(multiExerciseWorkout.exercises, [
+    { id: 'squat', name: 'Goblet squat', sets: 3, reps: 8, weight: 12.5, weightUnit: 'kg', notes: 'Controlled reps' },
+    { id: 'push-up', name: 'Push-up', sets: 2, reps: 10 }
+], 'Multiple exercises preserve optional weight and notes while normalizing entered values.');
+assert.equal(multiExerciseWorkout.notes, 'Felt strong');
+assert.deepEqual(getWorkoutLogExercises(multiExerciseWorkout), multiExerciseWorkout.exercises);
+const legacyExerciseWorkout = normalizeWorkoutLog({
+    id: 742,
+    movement: 'Dumbbell row',
+    sets: 3,
+    reps: 10,
+    weight: 20,
+    weightUnit: 'lb'
+}, 0, '2026-10-28');
+assert.deepEqual(getWorkoutLogExercises(legacyExerciseWorkout), [{
+    id: 'legacy-742', name: 'Dumbbell row', sets: 3, reps: 10, weight: 20, weightUnit: 'lb'
+}], 'Legacy flat exercise fields are readable as one exercise without changing their stored shape.');
+assert.deepEqual(getWorkoutLogExercises({
+    id: 743, movement: 'Wall push-up', sets: 2, reps: 10, weight: 0, weightUnit: 'kg'
+}), [{ id: 'legacy-743', name: 'Wall push-up', sets: 2, reps: 10 }],
+'Legacy zero weight is treated as an absent optional load.');
+assert.deepEqual(getWorkoutLogExercises({ id: 744, name: 'No exercise details' }), []);
+assert.deepEqual(normalizeWorkoutLog({
+    exercises: [{ id: 'empty', name: '', sets: '', reps: '', weight: '', notes: '' }]
+}, 0, '2026-10-28').exercises, [], 'An empty optional exercise row is not normalized into a saved exercise.');
+const preservedWorkoutFields = normalizeWorkoutLog({
+    id: 745, name: 'Preserved record', location: 'gym', duration: 28, feeling: 'Good', date: '2026-10-28',
+    planLevel: 'beginner', workoutId: 'gym-beginner-strength', scheduledSessionId: 'scheduled-745',
+    sessionId: 'session-745', movement: 'Bench press', sets: 3, reps: 8, weight: 30, weightUnit: 'kg',
+    exercises: [{ name: 'Bench press', sets: 3, reps: 8 }], notes: 'Keep existing fields'
+}, 0, '2026-10-28');
+for (const [field, expected] of Object.entries({
+    id: 745, name: 'Preserved record', location: 'gym', duration: 28, feeling: 'Good', date: '2026-10-28',
+    planLevel: 'beginner', workoutId: 'gym-beginner-strength', scheduledSessionId: 'scheduled-745',
+    sessionId: 'session-745', movement: 'Bench press', sets: 3, reps: 8, weight: 30, weightUnit: 'kg'
+})) {
+    assert.equal(preservedWorkoutFields[field], expected, `New exercise data preserves the existing ${field} field.`);
+}
+const fullWorkoutDetails = getWorkoutHistoryDetails({
+    id: 501, name: 'Recorded session', date: '2026-11-27', duration: 42, location: 'gym',
+    feeling: 'Challenging', movement: 'Goblet squat', sets: 3, reps: 8, weight: 12.5, weightUnit: 'kg'
+});
+assert.deepEqual(fullWorkoutDetails, {
+    name: 'Recorded session', date: '2026-11-27', duration: 42, location: 'At the gym',
+    feeling: 'Challenging', movement: 'Goblet squat', sets: 3, reps: 8, weight: 12.5, weightUnit: 'kg',
+    notes: '', exercises: [{ id: 'legacy-501', name: 'Goblet squat', sets: 3, reps: 8, weight: 12.5, weightUnit: 'kg' }]
+}, 'Workout detail data reflects only the selected record’s stored information.');
+const multipleExerciseDetails = getWorkoutHistoryDetails(multiExerciseWorkout);
+assert.deepEqual(multipleExerciseDetails.exercises, multiExerciseWorkout.exercises,
+    'Details expose all recorded movements and their optional fields.');
+assert.equal(multipleExerciseDetails.notes, 'Felt strong', 'Workout notes are available to the details dialog.');
+assert.equal(getWorkoutHistoryExerciseSummary(multiExerciseWorkout), '2 exercises',
+    'History summarizes multi-exercise logs without overcrowding the row or card.');
+assert.equal(getWorkoutHistoryExerciseSummary(legacyExerciseWorkout), '1 exercise · Dumbbell row',
+    'History continues showing the movement name for legacy records.');
+assert.equal(getWorkoutHistoryExerciseSummary({ id: 744 }), '',
+    'History reports no exercise summary when no exercise data was recorded.');
+const noExerciseWorkoutDetails = getWorkoutHistoryDetails({
+    id: 502, name: 'Manual session', date: '2026-11-26', duration: 20, location: 'home', feeling: 'Good'
+});
+assert.equal(noExerciseWorkoutDetails.movement, '');
+assert.equal(noExerciseWorkoutDetails.sets, null);
+assert.equal(noExerciseWorkoutDetails.reps, null);
+assert.equal(noExerciseWorkoutDetails.weight, null);
+assert.deepEqual(noExerciseWorkoutDetails.exercises, []);
+assert.equal(noExerciseWorkoutDetails.notes, '');
+const zeroWeightWorkoutDetails = getWorkoutHistoryDetails({
+    movement: 'Wall push-up', sets: 2, reps: 10, weight: 0, weightUnit: 'lb'
+});
+assert.equal(zeroWeightWorkoutDetails.weight, null, 'Zero or missing weight is not shown as a recorded load.');
+assert.equal(zeroWeightWorkoutDetails.weightUnit, 'lb');
+assert.equal(getWorkoutHistoryDetails({ duration: 0 }).duration, null,
+    'A zero duration is presented as unavailable rather than a misleading completed duration.');
+assert.equal(getWorkoutHistoryDetails(null), null);
 const historyFilterLogs = [
     { id: 3, name: 'Morning Run', location: 'home', duration: 40, date: '2026-11-25', feeling: 'Energetic' },
     { id: 1, name: 'Evening Strength', location: 'At the gym', duration: 20, date: '2026-11-26', feeling: 'Good' },
@@ -451,6 +569,15 @@ assert.equal(validateWorkoutLog({
     name: 'Workout', location: 'At home', duration: 20, feeling: 'Good', date: '2026-10-28',
     movement: '', sets: '', reps: '', weight: ''
 }).valid, true);
+const localToday = new Date();
+const localTodayKey = `${localToday.getFullYear()}-${String(localToday.getMonth() + 1).padStart(2, '0')}-${String(localToday.getDate()).padStart(2, '0')}`;
+const newWorkoutTodayPayload = {
+    name: 'Today workout', location: 'At home', duration: 20, feeling: 'Good', date: localTodayKey
+};
+assert.equal(validateWorkoutLog(newWorkoutTodayPayload).valid, true,
+'A new workout with the form default of today remains valid.');
+assert.equal(normalizeWorkoutLog({ ...newWorkoutTodayPayload, id: 717 }).date, localTodayKey,
+'An explicitly dated new workout retains the date supplied by the form.');
 assert.equal(validateWorkoutLog({
     name: 'Workout', location: 'At home', duration: 301, feeling: 'Good', date: '2026-10-28'
 }).valid, false);
@@ -467,6 +594,87 @@ assert.equal(validateWorkoutLog({
     name: 'Workout', location: 'At home', duration: 20, feeling: 'Good', date: '2026-10-28',
     movement: 'Squat', sets: '2', reps: ''
 }).valid, false, 'Partial exercise details cannot be saved.');
+const exerciseValidationBase = {
+    name: 'Workout', location: 'At home', duration: 20, feeling: 'Good', date: '2026-10-28'
+};
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [
+        { id: 'one', name: 'Squat', sets: '3', reps: '8', weight: '12.5', weightUnit: 'kg', notes: 'Slow tempo' },
+        { name: 'Push-up', sets: 2, reps: 10 }
+    ],
+    notes: 'Good session'
+}).valid, true, 'A complete multi-exercise record accepts optional per-exercise and workout notes.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Bodyweight squat', sets: 3, reps: 12 }]
+}).valid, true, 'Weight and notes are optional for a valid exercise.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{}, { id: 'blank', name: '', sets: '', reps: '', weight: '', notes: '' }]
+}).valid, true, 'Empty optional exercise entries are ignored.');
+assert.deepEqual(normalizeWorkoutExercises([
+    {}, { id: 'blank', name: '', sets: '', reps: '', weight: '', notes: '' }
+]), []);
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: 0, reps: 8 }]
+}).valid, false, 'Sets must be positive.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: 3, reps: 1.5 }]
+}).valid, false, 'Reps must be a positive whole number.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: '', sets: 3, reps: 8 }]
+}).valid, false, 'A nonempty exercise entry requires a name.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: ['not an exercise object']
+}).valid, false, 'Malformed exercise entries are rejected.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: 3, reps: 8, weight: -1 }]
+}).valid, false, 'Optional weight is validated when supplied.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: 3, reps: 8, notes: 12 }]
+}).valid, false, 'Exercise notes must be text when supplied.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [],
+    notes: 'Workout-level notes are optional'
+}).valid, true, 'A workout without exercise details can still be saved.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    notes: 12
+}).valid, false, 'Workout-level notes must be text when supplied.');
+const exerciseCommitPayload = {
+    ...exerciseValidationBase,
+    duration: 32,
+    sessionId: 'exercise-phase-one-session',
+    exercises: [
+        { id: 'exercise-one', name: 'Deadlift', sets: 3, reps: 5, weight: 40, weightUnit: 'kg' },
+        { id: 'exercise-two', name: 'Plank', sets: 3, reps: 30, notes: 'Seconds per set' }
+    ],
+    notes: 'Logged without changing session identity'
+};
+const exerciseCommitState = { logs: [], trainingPlan: null };
+assert.equal(commitWorkoutLogToState(exerciseCommitState, exerciseCommitPayload, { persist: () => true }).success, true);
+assert.deepEqual(exerciseCommitState.logs[0].exercises, exerciseCommitPayload.exercises);
+assert.equal(exerciseCommitState.logs[0].sessionId, exerciseCommitPayload.sessionId);
+assert.equal(commitWorkoutLogToState(exerciseCommitState, exerciseCommitPayload, { persist: () => true }).error,
+    'duplicate-session', 'Exercise details do not change duplicate-session protection.');
+assert.equal(exerciseCommitState.logs.length, 1);
+assert.deepEqual(getStats(exerciseCommitState.logs, new Date(2026, 9, 28, 12)), {
+    week: 1, total: 1, minutes: 32, weekMinutes: 32
+}, 'Workout statistics continue to use the saved date and duration, independent of exercise details.');
+const exerciseExport = buildCompleteDataExport(
+    { logs: exerciseCommitState.logs },
+    '2026-10-28T12:00:00.000Z'
+);
+assert.deepEqual(exerciseExport.data.logs, exerciseCommitState.logs,
+    'Export retains new exercise data and top-level notes without changing the existing log structure.');
 assert.equal(getTrainingLevelLabel('intermediate'), 'Intermediate');
 assert.equal(getTrainingLevelLabel('professional'), 'Professional');
 assert.equal(getLevelPlanMeta('intermediate').heading, 'Your intermediate plan.');
@@ -2167,8 +2375,8 @@ for (const key of ['sessions', 'minutes', 'avgSession', 'streak', 'target', 'hea
     assert.equal(activityWeeklyAfterClear[key], activityWeeklyBeforeClear[key],
         `Weekly ${key} remains unchanged after clearing detailed logs.`);
 }
-assert.equal(activityWeeklyAfterClear.focus, 'Activity',
-    'Weekly summary does not infer a workout focus from deleted details.');
+assert.equal(activityWeeklyAfterClear.focus, 'Not enough detail',
+    'Weekly summary distinguishes archived activity without exercise details from a known focus.');
 assert.deepEqual(
     buildMilestoneStatus(activityHistoryState.logs, activityHistoryDate, activityHistoryState.archivedActivity),
     activityMilestoneBeforeClear
@@ -2358,6 +2566,128 @@ assert.equal(upcomingDailyDisplay.workout.id, 'home-cardio');
 assert.equal(upcomingDailyDisplay.session.date, displayNextDate,
     'A future workout remains labelled as upcoming, not today.');
 assert.equal(getDailyTrainingPlanDisplay(phase4Plan([]), displayToday).type, 'unavailable');
+
+const dashboardPreferences = {
+    planLevel: 'beginner',
+    trainingLevel: 'beginner',
+    mode: 'home',
+    planFocus: 'balanced',
+    goal: 'balanced',
+    sessionLength: 20,
+    equipmentInventory: null
+};
+const dailyDisplayScheduledPlanBefore = JSON.parse(JSON.stringify(dailyDisplayScheduledPlan));
+const dashboardScheduledSelection = getDashboardWorkoutSelection(
+    dailyDisplayScheduledPlan,
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(dashboardScheduledSelection.type, 'scheduled');
+assert.equal(dashboardScheduledSelection.workout.title, 'Feel-good cardio',
+    'The Dashboard uses the valid workout assigned to today.');
+assert.equal(dashboardScheduledSelection.workout.id, scheduledDailyDisplay.session.workoutId,
+    'The Dashboard workout ID matches the saved session workout ID.');
+assert.equal(dashboardScheduledSelection.workout.description, workouts.find(
+    workout => workout.id === scheduledDailyDisplay.session.workoutId
+).description);
+assert.equal(dashboardScheduledSelection.workout.duration, scheduledDailyDisplay.workout.duration);
+assert.equal(dashboardScheduledSelection.workout.equipment, scheduledDailyDisplay.workout.equipment);
+assert.equal(dashboardScheduledSelection.scheduledSessionId, scheduledDailyDisplay.session.id,
+    'The Dashboard start action retains the exact scheduled session ID.');
+assert.deepEqual(dailyDisplayScheduledPlan, dailyDisplayScheduledPlanBefore,
+    'Resolving a scheduled Dashboard workout does not modify existing schedule records.');
+
+const dashboardRestPlan = phase4Plan([
+    phase4Session('dashboard-rest-today', displayTodayKey, 'scheduled', 'rest'),
+    phase4Session('dashboard-rest-next', displayNextDate)
+]);
+const dashboardRestPlanBefore = JSON.parse(JSON.stringify(dashboardRestPlan));
+const dashboardRestSelection = getDashboardWorkoutSelection(
+    dashboardRestPlan,
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(dashboardRestSelection.type, 'rest',
+    'A scheduled rest day is returned as a distinct Dashboard state.');
+assert.equal(dashboardRestSelection.workout, null,
+    'A scheduled rest day does not fall back to a workout recommendation.');
+assert.equal(dashboardRestSelection.scheduledSessionId, null);
+assert.equal(dashboardRestSelection.dailyDisplay.type, restDailyDisplay.type);
+assert.equal(dashboardRestSelection.dailyDisplay.date, restDailyDisplay.date);
+assert.equal(dashboardRestSelection.dailyDisplay.nextWorkoutSession.id, 'dashboard-rest-next');
+assert.equal(dashboardRestSelection.dailyDisplay.nextWorkoutSession.date, displayNextDate);
+assert.equal(dashboardRestSelection.dailyDisplay.nextWorkout.id, 'home-cardio');
+assert.deepEqual(dashboardRestPlan, dashboardRestPlanBefore,
+    'Resolving a rest day does not mutate training-plan data.');
+
+const completedDashboardPlan = phase4Plan([
+    { ...phase4Session('dashboard-completed-today', displayTodayKey, 'completed'), completedLogId: 81 },
+    phase4Session('dashboard-completed-next', displayNextDate)
+]);
+const completedDashboardSelection = getDashboardWorkoutSelection(
+    completedDashboardPlan,
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(completedDashboardSelection.type, 'completed');
+assert.equal(completedDashboardSelection.workout, null,
+    'A completed scheduled workout is not surfaced as an uncompleted Dashboard recommendation.');
+
+const expectedDashboardFallback = createWorkoutDurationVariant(
+    getDailyRecommendedWorkout(
+        dashboardPreferences.planLevel,
+        dashboardPreferences.mode,
+        dashboardPreferences.planFocus,
+        dashboardPreferences
+    ),
+    dashboardPreferences.sessionLength
+);
+const noScheduleDashboardSelection = getDashboardWorkoutSelection(
+    phase4Plan([]),
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(noScheduleDashboardSelection.workout.id, expectedDashboardFallback.id,
+    'Without a workout scheduled today, the Dashboard keeps its setup-based recommendation.');
+assert.equal(noScheduleDashboardSelection.scheduledSessionId, null);
+
+const invalidDashboardPlan = {
+    version: 2,
+    sessions: [{
+        id: 'invalid-dashboard-session',
+        date: displayTodayKey,
+        type: 'workout',
+        status: 'scheduled',
+        workoutId: 'missing-workout-id'
+    }]
+};
+const invalidDashboardPlanBefore = JSON.parse(JSON.stringify(invalidDashboardPlan));
+const invalidDashboardSelection = getDashboardWorkoutSelection(
+    invalidDashboardPlan,
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(invalidDashboardSelection.workout.id, expectedDashboardFallback.id,
+    'An invalid scheduled workout ID safely falls back to the setup-based recommendation.');
+assert.equal(invalidDashboardSelection.type, 'unavailable');
+assert.equal(invalidDashboardSelection.scheduledSessionId, null);
+assert.deepEqual(invalidDashboardPlan, invalidDashboardPlanBefore,
+    'Resolving an invalid schedule does not modify saved schedule records.');
+
+const futureOnlyDashboardPlan = phase4Plan([
+    phase4Session('future-dashboard-session', displayNextDate)
+]);
+const futureOnlyDashboardPlanBefore = JSON.parse(JSON.stringify(futureOnlyDashboardPlan));
+const futureOnlyDashboardSelection = getDashboardWorkoutSelection(
+    futureOnlyDashboardPlan,
+    dashboardPreferences,
+    displayToday
+);
+assert.equal(futureOnlyDashboardSelection.workout.id, expectedDashboardFallback.id,
+    "A workout scheduled for another day does not replace today's recommendation.");
+assert.equal(futureOnlyDashboardSelection.scheduledSessionId, null);
+assert.deepEqual(futureOnlyDashboardPlan, futureOnlyDashboardPlanBefore,
+    'Dashboard selection leaves existing schedule records unchanged.');
 
 const missedFixture = phase4Plan([
     phase4Session('missed-session', '2026-11-09'),
@@ -2576,7 +2906,7 @@ assert.match(modalManagerSource[1], /!event\.shiftKey && document\.activeElement
 assert.match(modalManagerSource[1], /opener\.focus\(\)/,
     'Closing a modal should restore focus to its opener.');
 const dialogMarkup = [...setupMarkup.matchAll(/<div[^>]*role="dialog"[^>]*>/g)].map(([tag]) => tag);
-assert.equal(dialogMarkup.length, 6, 'The six existing dialogs remain present.');
+assert.equal(dialogMarkup.length, 7, 'The existing dialogs and workout details dialog remain present.');
 assert.ok(dialogMarkup.every((tag) => /tabindex="-1"/.test(tag)),
     'Every dialog can receive focus when it has no visible controls.');
 assert.match(scriptSource, /showAccessibleModal\(modal, \$\("#assessmentExperience"\), dismissFitnessAssessment\)/,
@@ -2623,6 +2953,46 @@ assert.match(historyRendererSource[1], /historyEntries\.map\(\(entry\) => entry\
     'Desktop rows and mobile cards render the same filtered and sorted records.');
 assert.match(historyRendererSource[0], /data-edit-log="\$\{log\.id\}"/);
 assert.match(historyRendererSource[0], /data-delete-log="\$\{log\.id\}"/);
+assert.match(historyRendererSource[0], /data-view-log="\$\{log\.id\}"/);
+assert.match(historyRendererSource[0], /data-detail-edit|data-edit-log/);
+assert.match(historyRendererSource[1], /getWorkoutHistoryExerciseSummary\(log\)/,
+    'History rows and cards summarize exercises through the same compatibility helper.');
+assert.match(historyRendererSource[1], /renderedExerciseSummary/,
+    'User-entered exercise names are escaped before they enter the history markup.');
+assert.match(setupMarkup, /id="workoutDetailsModal"[\s\S]*?role="dialog"[\s\S]*?aria-labelledby="workoutDetailsName"/);
+assert.match(setupMarkup, /No exercise details were recorded for this workout\./);
+assert.match(setupMarkup, /id="workoutDetailsExerciseList"/);
+assert.match(setupMarkup, /id="workoutDetailsNotesSection"[\s\S]*?id="workoutDetailsNotes"/);
+assert.match(setupMarkup, /data-detail-edit>Correct Record</);
+assert.match(setupMarkup, /data-detail-edit/);
+assert.match(setupMarkup, /data-detail-delete/);
+const workoutDetailsSource = scriptSource.match(/function openWorkoutDetails\(logId\) \{([\s\S]*?)\n  \}\n\n  function closeWorkoutDetailsModal/);
+assert.ok(workoutDetailsSource, 'Workout details are opened by stable record ID.');
+assert.match(workoutDetailsSource[1], /appData\.logs\.find\(\(item\) => Number\(item\.id\) === Number\(logId\)\)/);
+assert.match(workoutDetailsSource[1], /\.textContent = details\.name/);
+assert.match(workoutDetailsSource[1], /details\.exercises\.map/);
+assert.match(workoutDetailsSource[1], /escapeHTML\(exercise\.name\)/);
+assert.match(workoutDetailsSource[1], /escapeHTML\(exercise\.notes\)/);
+assert.match(workoutDetailsSource[1], /details\.notes/);
+assert.match(workoutDetailsSource[1], /exercise\.weight > 0/);
+assert.match(workoutDetailsSource[1], /modal\.querySelector\("\[data-detail-edit\]"\)\.dataset\.detailEdit = String\(log\.id\)/);
+assert.match(workoutDetailsSource[1], /modal\.querySelector\("\[data-detail-delete\]"\)\.dataset\.detailDelete = String\(log\.id\)/);
+assert.match(workoutDetailsSource[1], /showAccessibleModal\(modal, \$\("#closeWorkoutDetails"\), closeWorkoutDetailsModal\)/);
+const detailsActionsSource = scriptSource.match(/const detailEditButton = event\.target\.closest\("\[data-detail-edit\]"\);([\s\S]*?)const editButton = event\.target\.closest\("\[data-edit-log\]"\);/);
+assert.ok(detailsActionsSource, 'Detail actions use the existing edit and delete state operations.');
+assert.match(detailsActionsSource[1], /closeWorkoutDetailsModal\(\);\s*if \(log\) openLogModal\(log\)/,
+    'Correcting a record closes details before opening the existing form for the selected record.');
+assert.match(detailsActionsSource[1], /handleDeleteWorkoutLog\(logId, true, true\)/,
+    'Deleting from details routes through the shared confirmation and deletion handler.');
+const deleteHandlerSource = scriptSource.match(/function handleDeleteWorkoutLog\(logId, focusHistory = false, closeDetails = false\) \{([\s\S]*?)\n  \}/);
+assert.ok(deleteHandlerSource, 'History deletion uses one shared handler.');
+assert.match(deleteHandlerSource[1], /window\.confirm\(/,
+    'Deleting a workout requires explicit confirmation.');
+assert.match(deleteHandlerSource[1], /if \(closeDetails\) closeWorkoutDetailsModal\(false\)[\s\S]*?deleteWorkoutLogFromState\(appData, logId, saveData\)/,
+    'The details dialog closes only after confirmation and before history is changed.');
+assert.match(scriptSource, /function handleDeleteWorkoutLog\(logId, focusHistory = false, closeDetails = false\)/);
+assert.match(scriptSource, /#closeWorkoutDetails"\)\.addEventListener\("click", \(\) => closeWorkoutDetailsModal\(\)\)/);
+assert.match(scriptSource, /#workoutDetailsModal"\)\.addEventListener\("click", \(event\) => \{\s*if \(event\.target === \$\("#workoutDetailsModal"\)\) closeWorkoutDetailsModal\(\)/);
 assert.match(historyRendererSource[1], /allLogs\.forEach\(\(log\) => \{[\s\S]*?log\.feeling/,
     'Feeling options are derived from every stored record, including legacy values.');
 const clearHistoryFiltersSource = scriptSource.match(/function clearWorkoutHistoryFilters\(\) \{([\s\S]*?)\n  \}/);
@@ -2638,6 +3008,9 @@ assert.match(scriptSource, /function exportWorkoutHistory\(\) \{\s*const content
 assert.match(styleSource, /\n@media\(max-width:800px\) \{\s*\.log-panel \.table-wrap\s*\{\s*display:\s*none !important\s*\}\s*\.history-cards:not\(:empty\)\s*\{\s*display:\s*grid/);
 assert.match(styleSource, /@media\(max-width:560px\) \{[\s\S]*?\.history-cards:not\(:empty\)\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
 assert.match(styleSource, /\.history-filter-toolbar\s*\{[\s\S]*?grid-template-columns:\s*minmax\(180px,\s*1\.8fr\)/);
+assert.match(styleSource, /\.table-action\.details\s*\{[\s\S]*?background:\s*var\(--color-accent\)/);
+assert.match(styleSource, /\.workout-details-modal\s*\{[\s\S]*?max-height:\s*min\(760px,\s*calc\(100vh - 40px\)\)[\s\S]*?overflow-y:\s*auto/);
+assert.match(styleSource, /@media \(max-width: 560px\) \{\s*\.workout-details-modal\s*\{[\s\S]*?max-height: calc\(100dvh - 20px\)/);
 assert.match(styleSource, /@media\(max-width:1150px\)\s*\{\s*\.history-filter-toolbar\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 assert.match(styleSource, /\.history-no-match\[hidden\]\s*\{\s*display:\s*none/);
 const restoreWorkoutSource = scriptSource.match(/function restoreActiveWorkoutSession\(\) \{([\s\S]*?)\n  function closeLogModal/);
@@ -2664,6 +3037,30 @@ assert.match(scriptSource, /todayPlan\.type === "workout" \? todayPlan\.workout 
     'The dashboard explains when a scheduled workout exists despite a missing focus-specific recommendation.');
 assert.match(scriptSource, /const equipmentLabel = recommended\.equipment \|\| "Equipment varies"/,
     'The beginner-plan badge reflects equipment for the recommended workout.');
+const dashboardReadySource = scriptSource.match(/function showBeginnerPlanReady\([\s\S]*?\n  \}\n  \$\$\("\.mode-option"\)/);
+assert.ok(dashboardReadySource, 'The Dashboard recommendation renderer remains available.');
+assert.match(dashboardReadySource[0], /getDashboardWorkoutSelection\(appData\.trainingPlan/);
+assert.match(dashboardReadySource[0], /if \(\["rest", "completed"\]\.includes\(workoutSelection\.type\)\)/);
+assert.match(dashboardReadySource[0], /Today is a rest day/);
+assert.match(dashboardReadySource[0], /Next workout: \$\{dailyDisplay\.nextWorkout\.title\} on \$\{formatDate\(dailyDisplay\.nextWorkoutSession\.date\)\}/);
+assert.match(dashboardReadySource[0], /delete planLink\.dataset\.startWorkout/);
+assert.match(dashboardReadySource[0], /planLink\.dataset\.startWorkout = recommended\.id/);
+assert.match(dashboardReadySource[0], /planLink\.dataset\.scheduledSessionId = workoutSelection\.scheduledSessionId/);
+assert.match(dashboardReadySource[0], /recommended\.description[\s\S]*?recommended\.duration/);
+assert.match(scriptSource, /document\.addEventListener\("click", e => \{ const b = e\.target\.closest\("\[data-start-workout\]"\); if \(b\) startWorkout\(b\.dataset\.startWorkout, b\.dataset\.planLevel, b\.dataset\.scheduledSessionId/,
+    'The Dashboard workout action starts the same workout and scheduled session displayed in its hero.');
+assert.match(scriptSource, /if \(b\.dataset\.go && !b\.dataset\.startWorkout\) goTo\(b\.dataset\.go\)/,
+    'The Dashboard CTA starts a scheduled workout instead of navigating away from that action.');
+const beginnerPageSource = scriptSource.match(/function renderBeginnerPage\(\) \{([\s\S]*?)\n  \}\n\n  function renderLevelPlan/);
+assert.ok(beginnerPageSource, 'The Beginner Plan renderer remains available.');
+assert.match(beginnerPageSource[1], /getDailyTrainingPlanDisplay\(appData\.trainingPlan\)/);
+assert.match(beginnerPageSource[1], /Today is a scheduled rest day\. Rest and recover\./);
+assert.match(beginnerPageSource[1], /nextWorkoutSummary/);
+const dailyPlanRenderSource = scriptSource.match(/function renderDailyPlan\(\) \{([\s\S]*?)\n  \}\n\n  function setPlanFocus/);
+assert.ok(dailyPlanRenderSource, 'The compact daily plan renderer remains available.');
+assert.match(dailyPlanRenderSource[1], /\["rest", "completed"\]\.includes\(dailyDisplay\.type\)\s*\?\s*null/);
+assert.match(dailyPlanRenderSource[1], /dailyDisplay\.type === "rest"\s*\?\s*'<span class="plan-unavailable">Rest day<\/span>'/);
+assert.match(dailyPlanRenderSource[1], /dailyDisplay\.type === "completed"\s*\?\s*'<span class="plan-unavailable">Workout complete<\/span>'/);
 const weeklyPlanRenderSource = scriptSource.match(/function renderLevelPlan\([\s\S]*?\n  \}\n\n  function renderFitnessAssessment/);
 assert.ok(weeklyPlanRenderSource, 'The weekly plan renderer remains available for regression checks.');
 assert.match(weeklyPlanRenderSource[0], /const hasUpcomingWorkout[\s\S]*?if \(!hasUpcomingWorkout\)[\s\S]*?monday\.setDate\(monday\.getDate\(\) \+ 7\)/,
@@ -2708,6 +3105,28 @@ assert.match(completionModalSource[0], /completedSessionMatches[\s\S]*?getWorkou
     'The completion duration field reads its default directly from the matching persisted session.');
 assert.match(completionModalSource[0], /completionDurationSessionId === activeSession\.sessionId[\s\S]*?preserveCompletionDuration/,
     'Reopening the same completion form retains a valid user correction.');
+assert.match(setupMarkup, /id="logExerciseList" class="log-exercise-list"/,
+    'The existing workout form includes a shared list for repeatable exercise entries.');
+assert.match(setupMarkup, /id="addLogExercise"[^>]*>Add exercise/,
+    'The workout form exposes an Add exercise control.');
+assert.match(setupMarkup, /id="logNotes"[^>]*>[\s\S]*?<\/textarea>/,
+    'Workout-level notes have a separate optional field.');
+assert.match(scriptSource, /function createLogExerciseRow\([\s\S]*?data-log-exercise-name[\s\S]*?data-log-exercise-sets[\s\S]*?data-log-exercise-reps[\s\S]*?data-log-exercise-weight[\s\S]*?data-log-exercise-notes/,
+    'Each dynamic row supports a name, sets, reps, optional weight, and exercise notes.');
+assert.match(scriptSource, /\$\("#addLogExercise"\)\.addEventListener\("click"[\s\S]*?createLogExerciseRow\(\)/,
+    'The Add exercise handler appends a row to the existing form.');
+assert.match(scriptSource, /\$\("#logExerciseList"\)\.addEventListener\("click"[\s\S]*?data-remove-log-exercise[\s\S]*?remove\(\)/,
+    'Exercise rows can be removed through one delegated handler.');
+assert.match(scriptSource, /function collectLogExerciseValues\(\)[\s\S]*?return \$\$[\s\S]*?\.map\(/,
+    'Exercise rows serialize together from the shared form list.');
+assert.match(scriptSource, /if \(logSubmissionInProgress\) return;[\s\S]*?validateWorkoutLog\(rawPayload\)[\s\S]*?normalizeWorkoutExercises\(exercises\)/,
+    'Submission validates the exercise list and guards against duplicate submissions.');
+assert.match(scriptSource, /exercises: normalizedExercises,[\s\S]*?\.\.\.\(notes \|\| wasEditing \? \{ notes \} : \{\}\)/,
+    'Saved records contain the exercise array and optional workout-level notes.');
+assert.match(scriptSource, /getWorkoutLogExercises\(log\)/,
+    'Editing legacy records uses the Phase 1 compatibility helper to populate an exercise row.');
+assert.match(scriptSource, /\$\("#cancelLog"\)\.addEventListener\("click"[\s\S]*?discardCompletedWorkoutSession\(\)/,
+    'The existing discard behavior for completed sessions remains connected.');
 assert.match(scriptSource, /duration: \$\("#logDuration"\)\.value/,
     'The duration field value is the one submitted to workout history.');
 assert.match(scriptSource, /startSelectedWorkoutTimer\(workout, selectedWorkoutPlanLevel, selectedScheduledSessionId\)/,
@@ -3449,6 +3868,165 @@ assert.equal(getCanonicalWorkoutLogs(dataQualityLogs, fixedDate).length, 2);
 const alignedInsights = buildProgressInsights(dataQualityLogs, fixedDate);
 assert.ok(alignedInsights.some(item => item.label === 'This week' && item.value === '2 / 3 sessions'));
 assert.equal(buildAchievementStatus(dataQualityLogs, fixedDate).find(item => item.id === 'steady-rhythm').value, 2);
+const undatedActivityLogs = undatedLogVariants.map((log, index) => ({
+    ...log,
+    name: `Undated workout ${index + 1}`,
+    sessionId: `undated-session-${index + 1}`,
+    movement: 'Squat',
+    sets: 2,
+    reps: 8,
+    planLevel: 'beginner'
+}));
+assert.deepEqual(getStats(undatedActivityLogs, fixedDate), {
+    week: 0, total: 0, minutes: 0, weekMinutes: 0
+}, 'Undated records do not contribute to weekly or total activity statistics.');
+assert.equal(calculateStreak(undatedActivityLogs, fixedDate), 0);
+const undatedCalendar = buildHabitCalendar(undatedActivityLogs, fixedDate);
+assert.equal(undatedCalendar.activeDays, 0);
+assert.equal(undatedCalendar.totalMinutes, 0);
+assert.equal(buildProgressInsights(undatedActivityLogs, fixedDate)
+    .find(item => item.label === 'Recent focus').value, 'No recent activity');
+assert.equal(buildWeeklySummary(undatedActivityLogs, fixedDate).sessions, 0);
+assert.equal(buildWeeklySummary(undatedActivityLogs, fixedDate).minutes, 0);
+assert.equal(buildAchievementStatus(undatedActivityLogs, fixedDate)
+    .find(item => item.id === 'first-session').value, 0);
+assert.equal(buildRecoveryStatus(undatedActivityLogs, fixedDate).label, 'Fresh start');
+assert.deepEqual(
+    buildAdaptiveWeeklyPlan(undatedActivityLogs, 'balanced', 'home'),
+    buildAdaptiveWeeklyPlan([], 'balanced', 'home'),
+    'Undated records do not affect the recent-five-session adaptive plan.'
+);
+assert.equal(getRecentConsistencyScore(undatedActivityLogs, fixedDate), null);
+assert.deepEqual(calculateLevelPlanStats(
+    undatedActivityLogs, 'beginner', fixedDate
+), { points: 0, sessions: 0, streak: 0 });
+assert.deepEqual(buildPerformanceSnapshot(undatedActivityLogs), {
+    movements: [], movementCount: 0, totalSets: 0, totalReps: 0
+});
+assert.deepEqual(buildExerciseProgressHistory(undatedActivityLogs), []);
+assert.equal(getFilteredWorkoutLogs(undatedActivityLogs).length, undatedActivityLogs.length,
+    'Undated records remain available in Workout History.');
+assert.equal(getWorkoutHistoryDetails(undatedActivityLogs[0]).date, '',
+    'Workout History details retain an empty date rather than displaying today.');
+assert.deepEqual(archiveWorkoutActivity(undatedActivityLogs, []), [],
+    'Clear-history archival does not assign a date or archive invalid activity as today.');
+const undatedClearState = {
+    logs: undatedActivityLogs,
+    archivedActivity: [],
+    trainingPlan: { sessions: [] }
+};
+assert.deepEqual(clearWorkoutHistoryState(undatedClearState, () => true), { success: true });
+assert.deepEqual(undatedClearState.logs, []);
+assert.deepEqual(undatedClearState.archivedActivity, [],
+    'Clearing history retains the existing design: undated records are removed, not falsely archived as valid activity.');
+const invalidAndFutureActivityLogs = [
+    normalizeWorkoutLog({
+        id: 721,
+        name: 'Malformed date workout',
+        duration: 20,
+        date: 'not-a-date',
+        movement: 'Squat',
+        sets: 2,
+        reps: 8
+    }),
+    {
+        id: 720,
+        name: 'Future workout',
+        duration: 20,
+        date: '2099-01-01',
+        movement: 'Walking',
+        sets: 2,
+        reps: 8
+    }
+];
+assert.deepEqual(getStats(invalidAndFutureActivityLogs, fixedDate), {
+    week: 0, total: 0, minutes: 0, weekMinutes: 0
+});
+assert.equal(calculateStreak(invalidAndFutureActivityLogs, fixedDate), 0);
+assert.equal(buildHabitCalendar(invalidAndFutureActivityLogs, fixedDate).activeDays, 0);
+assert.equal(buildProgressInsights(invalidAndFutureActivityLogs, fixedDate)
+    .find(item => item.label === 'Recent focus').value, 'No recent activity');
+assert.equal(buildWeeklySummary(invalidAndFutureActivityLogs, fixedDate).sessions, 0);
+assert.equal(buildAchievementStatus(invalidAndFutureActivityLogs, fixedDate)
+    .find(item => item.id === 'first-session').value, 0);
+assert.equal(getRecentConsistencyScore(invalidAndFutureActivityLogs, fixedDate), null);
+assert.deepEqual(buildPerformanceSnapshot(invalidAndFutureActivityLogs), {
+    movements: [], movementCount: 0, totalSets: 0, totalReps: 0
+});
+assert.deepEqual(buildExerciseProgressHistory(invalidAndFutureActivityLogs), []);
+assert.equal(getFilteredWorkoutLogs(invalidAndFutureActivityLogs).length, 2,
+    'Malformed and future records remain in Workout History for review.');
+const undatedPlan = normalizeTrainingPlan({
+    version: 2,
+    weekStarts: ['2026-10-26'],
+    sessions: [{
+        id: 'date-integrity-session',
+        date: '2026-10-27',
+        type: 'workout',
+        status: 'scheduled',
+        workoutId: 'home-cardio',
+        completedLogId: null,
+        rescheduledFrom: null,
+        createdAt: '2026-10-20T12:00:00.000Z'
+    }]
+});
+const undatedScheduledLog = {
+    id: 718,
+    name: 'Undated scheduled workout',
+    duration: 20,
+    date: '',
+    workoutId: 'home-cardio',
+    scheduledSessionId: 'date-integrity-session',
+    sessionId: 'date-integrity-undated',
+    planLevel: 'beginner'
+};
+assert.equal(getTrainingPlanWeekSessions(
+    undatedPlan, '2026-10-26', [undatedScheduledLog]
+).find(day => day.date === '2026-10-27').session.status, 'scheduled',
+'A scheduled workout without a valid date does not reconcile as completed.');
+assert.deepEqual(calculateLevelPlanStats(
+    [undatedScheduledLog], 'beginner', fixedDate, undatedPlan
+), { points: 0, sessions: 0, streak: 0 });
+const validScheduledLog = {
+    ...undatedScheduledLog,
+    date: '2026-10-27',
+    sessionId: 'date-integrity-valid'
+};
+assert.equal(getTrainingPlanWeekSessions(
+    undatedPlan, '2026-10-26', [validScheduledLog]
+).find(day => day.date === '2026-10-27').session.status, 'completed',
+'A validly dated scheduled workout remains eligible for plan reconciliation.');
+
+const historicalWorkout = normalizeWorkoutLog({
+    id: 719,
+    name: 'Historical squat session',
+    duration: 20,
+    date: '2026-10-26',
+    movement: 'Squat',
+    sets: 3,
+    reps: 8
+});
+assert.equal(historicalWorkout.date, '2026-10-26');
+assert.equal(getStats([historicalWorkout], fixedDate).total, 1);
+assert.equal(getStats([historicalWorkout], fixedDate).week, 1);
+assert.equal(calculateStreak([historicalWorkout], new Date(2026, 9, 26, 12)), 1);
+assert.equal(buildHabitCalendar([historicalWorkout], fixedDate).activeDays, 1);
+assert.equal(buildHabitCalendar([historicalWorkout], fixedDate).totalMinutes, 20);
+assert.equal(buildProgressInsights([historicalWorkout], fixedDate)
+    .find(item => item.label === 'Recent focus').value, 'Strength focus');
+assert.equal(getWorkoutHistoryDetails(historicalWorkout).date, '2026-10-26');
+const futureWorkout = normalizeWorkoutLog({
+    id: 720,
+    name: 'Future workout',
+    duration: 20,
+    date: '2026-11-01',
+    movement: 'Walking',
+    sets: 2,
+    reps: 8
+});
+assert.equal(futureWorkout.date, '2026-11-01');
+assert.equal(getStats([futureWorkout], fixedDate).total, 0,
+'A preserved valid future date remains excluded by canonical activity eligibility.');
 const performance = buildPerformanceSnapshot([
     { movement: 'Goblet squat', sets: 3, reps: 8, weight: 10, weightUnit: 'kg', duration: 20, date: '2026-10-26' },
     { movement: 'Goblet Squat', sets: 3, reps: 10, weight: 12, weightUnit: 'kg', duration: 20, date: '2026-10-28' },
@@ -3458,10 +4036,247 @@ assert.equal(performance.movementCount, 2);
 assert.equal(performance.totalSets, 8);
 assert.equal(performance.totalReps, 70);
 assert.equal(performance.movements.find(item => item.movement === 'Goblet Squat').previousWeight, 10);
+const multiExercisePerformanceLogs = [
+    {
+        id: 501, name: 'Multi exercise session one', duration: 30, date: '2026-10-26',
+        sessionId: 'performance-session-one', movement: 'Ignored legacy projection',
+        sets: 99, reps: 99, weight: 99, weightUnit: 'kg',
+        exercises: [
+            { id: 'squat-a', name: 'Goblet Squat', sets: 3, reps: 8, weight: 10, weightUnit: 'kg' },
+            { id: 'squat-b', name: ' goblet squat ', sets: 1, reps: 5, weight: 12, weightUnit: 'kg' },
+            { id: 'row-a', name: 'Dumbbell Row', sets: 2, reps: 10, weight: 20, weightUnit: 'lb' },
+            { id: 'db-row-a', name: 'DB Row', sets: 2, reps: 8, weight: 10, weightUnit: 'kg' },
+            { id: 'deadlift-a', name: 'Romanian Deadlift', sets: 2, reps: 8, weight: 20, weightUnit: 'kg' },
+            { id: 'invalid-exercise', name: 'Skipped movement', sets: 0, reps: 10 }
+        ]
+    },
+    {
+        id: 502, name: 'Legacy exercise session', duration: 25, date: '2026-10-27',
+        sessionId: 'performance-session-two',
+        movement: 'dumbbell row', sets: 2, reps: 12, weight: 0, weightUnit: 'lb'
+    },
+    {
+        id: 503, name: 'Multi exercise session two', duration: 30, date: '2026-10-28',
+        sessionId: 'performance-session-three', movement: 'Ignored second projection',
+        sets: 88, reps: 88, weight: 88, weightUnit: 'kg',
+        exercises: [
+            { id: 'squat-c', name: ' GOBLET SQUAT ', sets: 2, reps: 10 },
+            { id: 'row-c', name: 'Dumbbell row', sets: 3, reps: 8, weight: 25, weightUnit: 'lb' },
+            { id: 'db-row-c', name: 'DB Row', sets: 1, reps: 20, weight: 44, weightUnit: 'lb' },
+            { id: 'deadlift-c', name: 'Romanian Deadlift', sets: 3, reps: 8, weight: 44, weightUnit: 'lb' },
+            { id: 'calf-raise-c', name: 'Calf raise', sets: 1, reps: 12 }
+        ]
+    }
+];
+const multiExercisePerformance = buildPerformanceSnapshot(multiExercisePerformanceLogs);
+assert.equal(multiExercisePerformance.movementCount, 5,
+    'Every valid exercise is included, while capitalization and surrounding whitespace are normalized conservatively.');
+assert.equal(multiExercisePerformance.movements.length, 4,
+    'The exercise snapshot retains its four-movement presentation limit.');
+assert.equal(multiExercisePerformance.totalSets, 22,
+    'Set totals include every valid exercise and ignore flat compatibility projections.');
+assert.equal(multiExercisePerformance.totalReps, 205,
+    'Rep totals sum valid reps-per-set multiplied by sets across all exercises.');
+const performanceMovement = name => multiExercisePerformance.movements.find(item => item.movement.toLowerCase() === name.toLowerCase());
+const gobletProgress = performanceMovement('Goblet squat');
+assert.equal(gobletProgress.recordCount, 2,
+    'Repeated same-name exercises in one workout count once toward workout frequency.');
+assert.equal(gobletProgress.weight, 0);
+assert.equal(gobletProgress.previousWeight, null,
+    'A latest exercise entry without weight is not reported as a load decrease.');
+const dumbbellRowProgress = performanceMovement('Dumbbell row');
+assert.equal(dumbbellRowProgress.recordCount, 3,
+    'Frequency counts distinct workouts, including a legacy flat-field record.');
+assert.equal(dumbbellRowProgress.previousWeight, 20,
+    'Only positive earlier weights in the same unit are eligible for comparison; zero is ignored.');
+assert.equal(dumbbellRowProgress.weight, 25);
+assert.equal(dumbbellRowProgress.weightUnit, 'lb');
+assert.equal(performanceMovement('DB Row').previousWeight, null,
+    'Different units are not compared, and DB Row remains distinct from Dumbbell Row.');
+assert.equal(getStats(multiExercisePerformanceLogs, new Date(2026, 9, 29, 12)).total, 3,
+    'Multiple exercises do not inflate workout-level session totals.');
+assert.equal(getStats(multiExercisePerformanceLogs, new Date(2026, 9, 29, 12)).minutes, 85,
+    'Multiple exercises do not inflate workout-level duration totals.');
+const detailedExerciseHistory = buildExerciseProgressHistory(multiExercisePerformanceLogs);
+assert.equal(detailedExerciseHistory.length, 5,
+    'The full exercise history contains groups beyond the initial four-card snapshot.');
+assert.deepEqual(buildExerciseProgressHistory([]), [],
+    'An empty workout history produces no exercise groups for the empty state.');
+assert.equal(multiExercisePerformance.movements.length, 4,
+    'The existing snapshot output shape and four-card summary remain unchanged.');
+assert.deepEqual(detailedExerciseHistory.map(item => item.movement),
+    ['Calf raise', 'DB Row', 'Dumbbell Row', 'Goblet Squat', 'Romanian Deadlift'],
+    'Exercise history is ordered by latest recorded activity without merging aliases.');
+const detailedGobletHistory = detailedExerciseHistory.find(item => item.key === 'goblet squat');
+assert.equal(detailedGobletHistory.recordCount, 2,
+    'Repeated entries in one workout contribute only one workout session.');
+assert.equal(detailedGobletHistory.history.length, 3,
+    'All valid repeated exercise entries remain available in chronological history.');
+assert.deepEqual(detailedGobletHistory.history.map(item => item.date),
+    ['2026-10-26', '2026-10-26', '2026-10-28']);
+assert.equal(detailedGobletHistory.history[0].notes, undefined);
+assert.equal(detailedGobletHistory.history[2].weight, null,
+    'Missing exercise weights remain unavailable rather than becoming zero.');
+const detailedLegacyHistory = detailedExerciseHistory.find(item => item.key === 'dumbbell row');
+assert.equal(detailedLegacyHistory.recordCount, 3,
+    'Legacy flat-field entries remain part of the exercise history and session count.');
+assert.equal(detailedLegacyHistory.history[1].weight, null,
+    'A legacy zero weight is not treated as a recorded load.');
+const repeatedEntryChart = buildExerciseWeightCharts(detailedGobletHistory.history, 'Goblet squat');
+assert.equal(repeatedEntryChart.charts.length, 0,
+    'Repeated weights from one workout are not presented as a multi-session trend.');
+assert.match(repeatedEntryChart.message, /only 1 workout session/);
+const dumbbellRowChart = buildExerciseWeightCharts(detailedLegacyHistory.history, 'Dumbbell row');
+assert.equal(dumbbellRowChart.charts.length, 1);
+assert.equal(dumbbellRowChart.charts[0].unit, 'lb');
+assert.equal((dumbbellRowChart.charts[0].markup.match(/class="exercise-weight-point"/g) || []).length, 2,
+    'Every positive compatible weight entry is plotted as its own point.');
+const mixedUnitChart = buildExerciseWeightCharts([
+    { workoutIdentity: 'mixed-one', date: '2026-10-20', sets: 2, reps: 8, weight: 10, weightUnit: 'kg' },
+    { workoutIdentity: 'mixed-two', date: '2026-10-21', sets: 2, reps: 8, weight: 22, weightUnit: 'lb' }
+], 'Mixed unit exercise');
+assert.equal(mixedUnitChart.charts.length, 0,
+    'Different units from different workouts are never combined into a trend.');
+assert.match(mixedUnitChart.message, /kg:/);
+assert.match(mixedUnitChart.message, /lb:/);
+const noWeightChart = buildExerciseWeightCharts([
+    { workoutIdentity: 'no-weight', date: '2026-10-20', sets: 2, reps: 8, weight: null, weightUnit: null }
+], 'Unweighted exercise');
+assert.equal(noWeightChart.charts.length, 0);
+assert.match(noWeightChart.message, /No positive recorded weights/);
+const orderedExerciseGroups = buildExerciseProgressHistory([
+    {
+        id: 880, name: 'History one', duration: 20, date: '2026-10-20', sessionId: 'history-one',
+        exercises: [
+            { name: '  Floor Press ', sets: 2, reps: 8, notes: 'Controlled reps' },
+            { name: 'floor press', sets: 1, reps: 6, weight: 10, weightUnit: 'kg' },
+            { name: 'DB Row', sets: 2, reps: 10, weight: 12, weightUnit: 'kg' }
+        ]
+    },
+    {
+        id: 881, name: 'History two', duration: 22, date: '2026-10-22', sessionId: 'history-two',
+        exercises: [{ name: 'FLOOR PRESS', sets: 3, reps: 8, weight: 11, weightUnit: 'kg' }]
+    },
+    {
+        id: 882, name: 'History three', duration: 18, date: '2026-10-23', sessionId: 'history-three',
+        exercises: [
+            { name: 'Chest press', sets: 2, reps: 9 },
+            { name: 'Calf raise', sets: 3, reps: 12 },
+            { name: 'Lat pulldown', sets: 2, reps: 10 },
+            { name: 'Wall sit', sets: 2, reps: 30 }
+        ]
+    },
+    {
+        id: 883, name: 'Invalid date', duration: 20, date: '2026-02-31', sessionId: 'invalid-date',
+        exercises: [{ name: 'Should not appear', sets: 2, reps: 8 }]
+    },
+    {
+        id: 884, name: 'Invalid duration', duration: 0, date: '2026-10-24', sessionId: 'invalid-duration',
+        exercises: [{ name: 'Should not appear either', sets: 2, reps: 8 }]
+    }
+]);
+assert.deepEqual(orderedExerciseGroups.map(item => item.movement),
+    ['Calf raise', 'Chest press', 'Lat pulldown', 'Wall sit', 'Floor Press', 'DB Row'],
+    'Exercise groups are ordered by most recent record, with ties remaining consistently grouped.');
+assert.equal(orderedExerciseGroups.find(item => item.key === 'floor press').recordCount, 2);
+assert.equal(orderedExerciseGroups.find(item => item.key === 'floor press').history.length, 3,
+    'Case and surrounding whitespace variants group together while preserving each entry.');
+assert.equal(orderedExerciseGroups.find(item => item.key === 'floor press').history[0].notes, 'Controlled reps');
+assert.equal(orderedExerciseGroups.some(item => item.key === 'dumbbell row'), false,
+    'Similar exercise aliases are not automatically merged.');
+assert.equal(orderedExerciseGroups.length, 6,
+    'Invalid dates and invalid workout records are excluded safely.');
+assert.equal(buildPerformanceSnapshot(multiExercisePerformanceLogs).movements.length, 4,
+    'The existing four-item snapshot presentation remains unchanged.');
+
+const scheduledExerciseDedupLogs = [
+    {
+        id: 850, name: 'Scheduled session original', duration: 25, date: '2020-06-01',
+        sessionId: 'scheduled-exercise-session-one', scheduledSessionId: 'scheduled-exercise-one',
+        exercises: [
+            { name: 'Split squat', sets: 2, reps: 8 },
+            { name: 'split squat', sets: 1, reps: 6 },
+            { name: 'Wall push-up', sets: 2, reps: 10 }
+        ]
+    },
+    {
+        id: 851, name: 'Duplicate scheduled session', duration: 25, date: '2020-06-01',
+        sessionId: 'scheduled-exercise-session-duplicate', scheduledSessionId: 'scheduled-exercise-one',
+        exercises: [{ name: 'Should not appear', sets: 3, reps: 12 }]
+    },
+    {
+        id: 852, name: 'Different scheduled session', duration: 20, date: '2020-06-02',
+        sessionId: 'scheduled-exercise-session-two', scheduledSessionId: 'scheduled-exercise-two',
+        exercises: [{ name: 'Split squat', sets: 3, reps: 8 }]
+    },
+    {
+        id: 853, name: 'Unscheduled legacy session', duration: 15, date: '2020-06-03',
+        sessionId: 'unscheduled-legacy-session',
+        movement: 'Split squat', sets: 1, reps: 10
+    }
+];
+const scheduledExerciseAsOf = new Date(2020, 5, 10, 12);
+assert.equal(getWorkoutActivityRecords(scheduledExerciseDedupLogs, [], scheduledExerciseAsOf).length, 3,
+    'Different session IDs sharing a scheduledSessionId count as one workout activity.');
+const scheduledExerciseSnapshot = buildPerformanceSnapshot(scheduledExerciseDedupLogs);
+assert.equal(scheduledExerciseSnapshot.movements.some(item => item.movement === 'Should not appear'), false,
+    'Exercise snapshots omit the duplicate scheduled-session record.');
+assert.equal(scheduledExerciseSnapshot.movements.some(item => item.movement === 'Wall push-up'), true,
+    'Distinct exercise entries in the retained scheduled workout remain available.');
+assert.equal(scheduledExerciseSnapshot.movements.find(item => item.movement === 'Split squat').recordCount, 3,
+    'Exercise frequency counts distinct scheduled sessions and the unscheduled legacy workout.');
+assert.equal(scheduledExerciseSnapshot.totalSets, 9,
+    'Repeated exercise entries in the retained workout remain included in exercise totals.');
+const scheduledExerciseHistory = buildExerciseProgressHistory(scheduledExerciseDedupLogs);
+const scheduledSplitSquatHistory = scheduledExerciseHistory.find(item => item.key === 'split squat');
+assert.equal(scheduledSplitSquatHistory.recordCount, 3,
+    'Detailed exercise history counts shared scheduledSessionIds once and distinct scheduled IDs separately.');
+assert.equal(scheduledSplitSquatHistory.history.length, 4,
+    'Repeated exercise entries in one retained workout are preserved alongside distinct sessions.');
+assert.equal(scheduledExerciseHistory.some(item => item.key === 'should not appear'), false,
+    'Detailed exercise history omits exercises from the duplicate scheduled-session record.');
+assert.equal(scheduledExerciseHistory.some(item => item.key === 'wall push-up'), true,
+    'Detailed exercise history retains other exercises from the retained workout.');
 
 const updated = updateLogById(logs, 2, { duration: 40, name: 'Updated workout' });
 assert.equal(updated.find(log => log.id === 2).duration, 40);
 assert.equal(updated.find(log => log.id === 2).name, 'Updated workout');
+
+const correctionTarget = {
+    id: 920, name: 'Original record', location: 'home', duration: 25, feeling: 'Good',
+    date: '2026-10-27', planLevel: 'beginner', workoutId: 'home-beginner-strength',
+    scheduledSessionId: 'scheduled-920', sessionId: 'session-920',
+    movement: 'Goblet squat', sets: 2, reps: 8, weight: 10, weightUnit: 'kg',
+    exercises: [{ id: 'existing-squat', name: 'Goblet squat', sets: 2, reps: 8, weight: 10, weightUnit: 'kg' }]
+};
+const unrelatedRecord = { id: 921, name: 'Unrelated workout', duration: 15, date: '2026-10-27' };
+const correctedRecords = updateLogById([correctionTarget, unrelatedRecord], 920, {
+    name: 'Corrected record', location: 'gym', duration: 32, feeling: 'Challenging',
+    date: '2026-10-28', notes: 'Form correction', movement: 'Row',
+    sets: 3, reps: 10, weight: 20, weightUnit: 'lb',
+    exercises: [
+        { id: 'existing-squat', name: 'Goblet squat', sets: 3, reps: 10, weight: 12, weightUnit: 'kg', notes: 'Updated load' },
+        { id: 'added-row', name: 'Dumbbell row', sets: 3, reps: 10, weight: 20, weightUnit: 'lb' }
+    ]
+});
+assert.equal(correctedRecords.length, 2, 'Correcting a record does not create a duplicate.');
+assert.equal(correctedRecords[0].id, correctionTarget.id, 'Correction preserves the existing record ID.');
+assert.equal(correctedRecords[0].sessionId, correctionTarget.sessionId, 'Correction preserves session identity.');
+assert.equal(correctedRecords[0].scheduledSessionId, correctionTarget.scheduledSessionId);
+assert.equal(correctedRecords[0].name, 'Corrected record');
+assert.equal(correctedRecords[0].location, 'gym');
+assert.equal(correctedRecords[0].duration, 32);
+assert.equal(correctedRecords[0].date, '2026-10-28');
+assert.equal(correctedRecords[0].notes, 'Form correction');
+assert.deepEqual(getWorkoutLogExercises(correctedRecords[0]).map(exercise => exercise.name),
+    ['Goblet squat', 'Dumbbell row'], 'Correction supports existing and newly added exercises.');
+const correctedWithRemoval = updateLogById(correctedRecords, 920, {
+    exercises: [{ id: 'added-row', name: 'Dumbbell row', sets: 3, reps: 10, weight: 20, weightUnit: 'lb' }],
+    movement: 'Dumbbell row', sets: 3, reps: 10, weight: 20, weightUnit: 'lb'
+});
+assert.deepEqual(getWorkoutLogExercises(correctedWithRemoval[0]).map(exercise => exercise.name),
+    ['Dumbbell row'], 'Correction can remove exercise entries without touching the record identity.');
+assert.equal(correctedWithRemoval[1].name, unrelatedRecord.name, 'Correction leaves unrelated history records unchanged.');
 
 const remaining = deleteLogById(updated, 2);
 assert.equal(remaining.length, 2);
@@ -3506,11 +4321,17 @@ const historyAwareReply = buildCoachReply('make me a plan', {
     goal: 'balanced',
     mode: 'home',
     logs: [
-        { name: 'Feel-good cardio', location: 'home', duration: 20 },
-        { name: 'Stretch & reset', location: 'home', duration: 10 }
+        {
+            name: 'Morning Session', location: 'home', duration: 20, date: phase102TodayKey,
+            exercises: [{ name: 'Squat', sets: 2, reps: 8 }]
+        },
+        {
+            name: 'Upper Body Day', location: 'home', duration: 10, date: phase102TodayKey,
+            exercises: [{ name: 'Running', sets: 2, reps: 8 }]
+        }
     ]
 });
-assert.match(historyAwareReply.toLowerCase(), /recent|lately|you've been|last workout/);
+assert.match(historyAwareReply.toLowerCase(), /recent|mixed focus/);
 
 const insights = buildProgressInsights([
     { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-26' },
@@ -3522,20 +4343,358 @@ assert.ok(Array.isArray(insights));
 assert.ok(insights.length >= 3);
 assert.ok(insights.some(item => /cardio|mobility|strength|home/i.test(`${item.label} ${item.value} ${item.detail}`)));
 
+const recentFocusAsOf = new Date(2026, 10, 30, 12);
+const makeRecentFocusLog = (id, overrides = {}) => ({
+    id,
+    sessionId: `recent-focus-session-${id}`,
+    name: 'General workout',
+    location: 'home',
+    duration: 20,
+    date: '2026-11-30',
+    ...overrides
+});
+const getRecentFocusInsight = (logs, archivedActivity = []) => buildProgressInsights(
+    logs,
+    recentFocusAsOf,
+    archivedActivity
+).find(item => item.label === 'Recent focus');
+
+const strengthExerciseNames = [
+    'Squat', 'Push-up', 'Bench press', 'Deadlift', 'Lunge', 'Pull-up',
+    'Bent-over row', 'Bicep curl', 'Shoulder press'
+];
+const cardioExerciseNames = [
+    'Running', 'Jogging', 'Cycling', 'Jump rope', 'Skipping', 'Swimming', 'Walking'
+];
+const mobilityExerciseNames = ['Stretching', 'Mobility', 'Flexibility', 'Yoga'];
+const exerciseEntries = names => names.map(name => ({ name, sets: 2, reps: 8 }));
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(960, {
+        name: 'Cardio title must not override exercises',
+        exercises: exerciseEntries(strengthExerciseNames)
+    })
+]).value, 'Strength focus',
+'Actual multi-exercise details drive focus, with each exercise name in the strength list recognized.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(961, { exercises: exerciseEntries(cardioExerciseNames) })
+]).value, 'Cardio focus',
+'Running, jogging, cycling, jump rope, skipping, swimming, and walking names classify as cardio.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(962, { exercises: exerciseEntries(mobilityExerciseNames) })
+]).value, 'Mobility focus',
+'Stretching, mobility, flexibility, and yoga names classify as mobility.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(963, {
+        name: 'Recovery session',
+        movement: 'Shoulder press',
+        sets: 2,
+        reps: 8
+    })
+]).value, 'Strength focus',
+'Legacy flat-field exercise records contribute their movement name.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(964, {
+        name: 'Cardio strength workout',
+        exercises: [{ name: 'Rowing machine', sets: 2, reps: 8 }]
+    })
+]).value, 'Not enough detail',
+'Unrecognized names and workout titles do not force a category classification.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(965, { name: 'Cardio workout' })
+]).value, 'Not enough detail',
+'A workout without exercise details is not classified from its title.');
+assert.match(getRecentFocusInsight([
+    makeRecentFocusLog(966, { exercises: exerciseEntries(['Squat']) })
+]).detail, /One recent workout.*More sessions will help show whether this is a pattern/,
+'A single classifiable workout is described cautiously rather than as an established pattern.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(967, {
+        exercises: exerciseEntries(['Squat', 'Deadlift', 'Lunge', 'Walking'])
+    })
+]).value, 'Mixed focus',
+'One workout containing exercises from multiple categories is reported as mixed.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(968, { exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(969, { exercises: exerciseEntries(['Yoga']) })
+]).value, 'Mixed focus',
+'Similar category session counts are reported as mixed.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(984, { exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(985, { exercises: exerciseEntries(['Deadlift']) }),
+    makeRecentFocusLog(986, { exercises: exerciseEntries(['Walking']) })
+]).value, 'Mixed focus',
+'A one-session difference between category counts is treated as close rather than a clear lead.');
+assert.equal(getRecentFocusInsight([]).value, 'No recent activity',
+'An empty workout history displays the no-recent-activity state.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(970, { date: '2026-11-02', exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(971, { date: '2026-11-01', exercises: exerciseEntries(['Deadlift']) })
+]).value, 'No recent activity',
+'Workouts outside the trailing 28 local calendar days do not affect recent focus.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(972, { date: '2026-11-02', exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(973, { date: '2026-11-03', exercises: exerciseEntries(['Walking']) })
+]).value, 'Cardio focus',
+'The 28-day window includes its start date and excludes the preceding date.');
+assert.equal(getRecentFocusInsight([
+    makeRecentFocusLog(974, { exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(975, { date: '2026-12-01', exercises: exerciseEntries(['Running']) }),
+    makeRecentFocusLog(976, { date: '2026-02-30', exercises: exerciseEntries(['Running']) })
+]).value, 'Strength focus',
+'Future and invalid-date records are excluded from recent focus.');
+
+const scheduledRecentFocusLogs = [
+    makeRecentFocusLog(977, {
+        date: '2026-11-29',
+        sessionId: 'recent-focus-scheduled-one',
+        scheduledSessionId: 'recent-focus-plan-one',
+        exercises: exerciseEntries(['Squat', 'Deadlift', 'Squat'])
+    }),
+    makeRecentFocusLog(978, {
+        date: '2026-11-29',
+        sessionId: 'recent-focus-scheduled-duplicate',
+        scheduledSessionId: 'recent-focus-plan-one',
+        exercises: exerciseEntries(['Running'])
+    }),
+    makeRecentFocusLog(979, {
+        sessionId: 'recent-focus-scheduled-two',
+        scheduledSessionId: 'recent-focus-plan-two',
+        exercises: exerciseEntries(['Lunge'])
+    })
+];
+const scheduledRecentFocus = getRecentFocusInsight(scheduledRecentFocusLogs);
+assert.equal(scheduledRecentFocus.value, 'Strength focus',
+'Duplicate scheduled-session records are counted once while a distinct scheduled session remains separate.');
+assert.match(scheduledRecentFocus.detail, /in 2 sessions/,
+'Repeated strength entries within one workout contribute only one category session.');
+const unscheduledRecentFocus = getRecentFocusInsight([
+    makeRecentFocusLog(980, {
+        sessionId: 'recent-focus-unscheduled-one',
+        exercises: exerciseEntries(['Squat'])
+    }),
+    makeRecentFocusLog(981, {
+        sessionId: 'recent-focus-unscheduled-two',
+        exercises: exerciseEntries(['Deadlift'])
+    })
+]);
+assert.match(unscheduledRecentFocus.detail, /in 2 sessions/,
+'Distinct records without scheduled-session IDs retain their existing session behavior.');
+const archivedRecentFocus = getRecentFocusInsight([], [{
+    identity: 'session:recent-focus-archived',
+    date: '2026-11-29',
+    duration: 20,
+    scheduledSessionId: null
+}]);
+assert.equal(archivedRecentFocus.value, 'Not enough detail',
+'Recent archived activity without exercise details does not invent an exercise focus.');
+
+const unchangedInsightMetrics = buildProgressInsights([
+    makeRecentFocusLog(982, { duration: 20, exercises: exerciseEntries(['Squat']) }),
+    makeRecentFocusLog(983, { duration: 40, exercises: exerciseEntries(['Deadlift']) })
+], recentFocusAsOf);
+assert.equal(unchangedInsightMetrics.find(item => item.label === 'Your usual place').detail,
+    '2 sessions have happened at home.');
+assert.equal(unchangedInsightMetrics.find(item => item.label === 'This week').value, '2 / 3 sessions');
+assert.equal(unchangedInsightMetrics.find(item => item.label === 'Average session').value, '30 min',
+'The Recent Focus change leaves existing location, weekly, and average-session insights unchanged.');
+
+const unifiedFocusAsOf = new Date();
+unifiedFocusAsOf.setHours(12, 0, 0, 0);
+const unifiedFocusDateKey = `${unifiedFocusAsOf.getFullYear()}-${String(unifiedFocusAsOf.getMonth() + 1).padStart(2, '0')}-${String(unifiedFocusAsOf.getDate()).padStart(2, '0')}`;
+const unifiedFocusDateDaysAgo = (days) => {
+    const date = new Date(unifiedFocusAsOf);
+    date.setDate(date.getDate() - days);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const makeUnifiedFocusLog = (id, name, exerciseNames, overrides = {}) => ({
+    id,
+    sessionId: `unified-focus-session-${id}`,
+    name,
+    location: 'home',
+    duration: 20,
+    date: unifiedFocusDateKey,
+    ...(Array.isArray(exerciseNames) ? { exercises: exerciseEntries(exerciseNames) } : {}),
+    ...overrides
+});
+const unifiedRecentFocus = logs => buildProgressInsights(logs, unifiedFocusAsOf)
+    .find(item => item.label === 'Recent focus').value;
+const unifiedWeeklyFocus = logs => buildWeeklySummary(logs, unifiedFocusAsOf).focus;
+
+const genericSquatLog = makeUnifiedFocusLog(1001, 'Morning Session', ['Squat']);
+assert.equal(unifiedRecentFocus([genericSquatLog]), 'Strength focus');
+assert.equal(unifiedWeeklyFocus([genericSquatLog]), 'Strength focus');
+assert.equal(analyzeWorkoutPattern([genericSquatLog]).dominant, 'strength',
+    'Generic workout titles do not override the recorded squat exercise.');
+const conflictingTitleSquatLog = makeUnifiedFocusLog(1007, 'Cardio workout', ['Squat']);
+assert.equal(analyzeWorkoutPattern([conflictingTitleSquatLog]).dominant, 'strength',
+    'A title that conflicts with exercise details does not influence pattern analysis.');
+
+const upperBodyRunningLog = makeUnifiedFocusLog(1002, 'Upper Body Day', ['Running']);
+assert.equal(unifiedRecentFocus([upperBodyRunningLog]), 'Cardio focus');
+assert.equal(unifiedWeeklyFocus([upperBodyRunningLog]), 'Cardio focus');
+assert.equal(analyzeWorkoutPattern([upperBodyRunningLog]).dominant, 'cardio');
+
+const mixedExerciseLog = makeUnifiedFocusLog(1003, 'Morning Session', ['Squat', 'Running']);
+assert.equal(unifiedRecentFocus([mixedExerciseLog]), 'Mixed focus');
+assert.equal(unifiedWeeklyFocus([mixedExerciseLog]), 'Mixed focus');
+assert.equal(analyzeWorkoutPattern([mixedExerciseLog]).dominant, 'mixed',
+    'A single workout with exercises from multiple categories remains mixed.');
+
+const unrecognizedExerciseLog = makeUnifiedFocusLog(1004, 'Morning Session', ['Burpee']);
+assert.equal(unifiedRecentFocus([unrecognizedExerciseLog]), 'Not enough detail');
+assert.equal(unifiedWeeklyFocus([unrecognizedExerciseLog]), 'Not enough detail');
+assert.equal(analyzeWorkoutPattern([unrecognizedExerciseLog]).dominant, 'unknown',
+    'Unrecognized exercise names are not assigned to a category.');
+const futurePatternDate = new Date(unifiedFocusAsOf);
+futurePatternDate.setDate(futurePatternDate.getDate() + 1);
+const futurePatternDateKey = `${futurePatternDate.getFullYear()}-${String(futurePatternDate.getMonth() + 1).padStart(2, '0')}-${String(futurePatternDate.getDate()).padStart(2, '0')}`;
+const patternDateEligibilityLogs = [
+    makeUnifiedFocusLog(1008, 'Valid squat', ['Squat']),
+    makeUnifiedFocusLog(1009, 'Invalid date cardio', ['Running'], { date: '2026-02-30' }),
+    makeUnifiedFocusLog(1015, 'Undated cardio', ['Running'], { date: '' }),
+    makeUnifiedFocusLog(1016, 'Future cardio', ['Running'], { date: futurePatternDateKey })
+];
+assert.equal(analyzeWorkoutPattern(patternDateEligibilityLogs).dominant, 'strength',
+    'Pattern analysis excludes undated, invalid, and future activity through canonical eligibility.');
+
+const legacySquatLog = makeUnifiedFocusLog(1005, 'Morning Session', null, {
+    movement: 'Squat',
+    sets: 2,
+    reps: 8
+});
+assert.equal(unifiedRecentFocus([legacySquatLog]), 'Strength focus');
+assert.equal(unifiedWeeklyFocus([legacySquatLog]), 'Strength focus');
+assert.equal(analyzeWorkoutPattern([legacySquatLog]).dominant, 'strength',
+    'Legacy flat-field exercise details use the same classification rules.');
+
+const repeatedStrengthWithCardioLog = makeUnifiedFocusLog(
+    1006,
+    'Generic title',
+    ['Squat', 'Squat', 'Deadlift', 'Running']
+);
+assert.equal(unifiedRecentFocus([repeatedStrengthWithCardioLog]), 'Mixed focus');
+assert.equal(unifiedWeeklyFocus([repeatedStrengthWithCardioLog]), 'Mixed focus');
+assert.equal(analyzeWorkoutPattern([repeatedStrengthWithCardioLog]).dominant, 'mixed',
+    'Repeated same-category exercises count once per session rather than overpowering another category.');
+
+const deduplicatedPatternLogs = [
+    makeUnifiedFocusLog(1010, 'Generic session', ['Running'], { scheduledSessionId: 'pattern-plan-cardio' }),
+    makeUnifiedFocusLog(1011, 'Generic session', ['Running'], { scheduledSessionId: 'pattern-plan-cardio' }),
+    makeUnifiedFocusLog(1012, 'Generic session', ['Squat'], { scheduledSessionId: 'pattern-plan-strength-1' }),
+    makeUnifiedFocusLog(1013, 'Generic session', ['Squat'], { scheduledSessionId: 'pattern-plan-strength-2' }),
+    makeUnifiedFocusLog(1014, 'Generic session', ['Squat'], { scheduledSessionId: 'pattern-plan-strength-3' })
+];
+assert.equal(getWorkoutActivityRecords(deduplicatedPatternLogs, [], unifiedFocusAsOf).length, 4);
+assert.equal(analyzeWorkoutPattern(deduplicatedPatternLogs).dominant, 'strength',
+    'Duplicate scheduled sessions contribute only once to workout-pattern analysis.');
+assert.equal(unifiedWeeklyFocus(deduplicatedPatternLogs), 'Strength focus');
+assert.match(buildNextRecommendation(deduplicatedPatternLogs).reason, /lean strength/);
+
+const conflictingScheduledRecords = [
+    makeUnifiedFocusLog(1020, 'First stored copy', ['Squat'], { scheduledSessionId: 'conflicting-plan-session' }),
+    makeUnifiedFocusLog(1021, 'Later conflicting copy', ['Running'], { scheduledSessionId: 'conflicting-plan-session' })
+];
+const retainedConflictingRecord = getWorkoutActivityRecords(conflictingScheduledRecords, [], unifiedFocusAsOf);
+assert.equal(retainedConflictingRecord.length, 1);
+assert.equal(retainedConflictingRecord[0].id, 1020);
+assert.equal(getWorkoutLogExercises(retainedConflictingRecord[0])[0].name, 'Squat');
+assert.equal(analyzeWorkoutPattern(conflictingScheduledRecords).dominant, 'strength',
+    'The first eligible stored record is retained when duplicate scheduled records disagree.');
+const reversedConflictingRecord = getWorkoutActivityRecords(
+    conflictingScheduledRecords.slice().reverse(),
+    [],
+    unifiedFocusAsOf
+);
+assert.equal(reversedConflictingRecord[0].id, 1021,
+    'First-eligible retention follows input order; duplicate selection behavior remains unchanged.');
+
+const outOfOrderPatternLogs = [];
+for (let daysAgo = 1; daysAgo <= 6; daysAgo += 1) {
+    outOfOrderPatternLogs.push(makeUnifiedFocusLog(
+        1030 + daysAgo,
+        'Generic title',
+        daysAgo <= 4 ? ['Running'] : ['Squat'],
+        { date: unifiedFocusDateDaysAgo(daysAgo) }
+    ));
+}
+for (let daysAgo = 7; daysAgo <= 12; daysAgo += 1) {
+    outOfOrderPatternLogs.push(makeUnifiedFocusLog(
+        1030 + daysAgo,
+        'Generic title',
+        ['Squat'],
+        { date: unifiedFocusDateDaysAgo(daysAgo) }
+    ));
+}
+assert.equal(analyzeWorkoutPattern(outOfOrderPatternLogs).dominant, 'cardio',
+    'Pattern analysis selects the six most recent sessions by date, regardless of storage order.');
+assert.match(buildCoachReply('make me a plan', { logs: outOfOrderPatternLogs }).toLowerCase(), /lean cardio/);
+
+const emptyPattern = analyzeWorkoutPattern([]);
+assert.equal(emptyPattern.dominant, 'none');
+assert.equal(unifiedWeeklyFocus([]), 'No activity');
+assert.equal(unifiedRecentFocus([]), 'No recent activity');
+assert.match(buildNextRecommendation([]).reason, /no eligible workout activity/i);
+
+const priorWeekActivity = makeUnifiedFocusLog(1040, 'Cardio title', ['Running'], {
+    date: unifiedFocusDateDaysAgo(14)
+});
+const emptyCurrentWeek = buildWeeklySummary([priorWeekActivity], unifiedFocusAsOf);
+assert.equal(emptyCurrentWeek.focus, 'No activity');
+assert.equal(emptyCurrentWeek.sessions, 0);
+assert.equal(emptyCurrentWeek.minutes, 0,
+    'Older workouts do not create a focus or activity totals for an empty current week.');
+assert.match(emptyCurrentWeek.note, /No workout sessions have been recorded this week/);
+
+const currentDetailedWithArchive = [makeUnifiedFocusLog(1050, 'Generic session', ['Squat'])];
+const archivedWithoutDetails = [{
+    identity: 'session:unified-pattern-archive',
+    date: unifiedFocusDateKey,
+    duration: 25,
+    scheduledSessionId: null
+}];
+assert.equal(analyzeWorkoutPattern(currentDetailedWithArchive, archivedWithoutDetails).dominant, 'strength',
+    'Archived records do not suppress usable exercise details from current workouts.');
+assert.equal(
+    buildWeeklySummary(currentDetailedWithArchive, unifiedFocusAsOf, archivedWithoutDetails).focus,
+    'Strength focus'
+);
+assert.match(
+    analyzeWorkoutPattern([], archivedWithoutDetails).patternSummary,
+    /archived workout details.*not available/
+);
+assert.match(
+    buildCoachReply('make me a plan', { logs: currentDetailedWithArchive }).toLowerCase(),
+    /strength/
+);
+assert.doesNotMatch(
+    buildCoachReply('make me a plan', { logs: [genericSquatLog] }).toLowerCase(),
+    /cardio-heavy/
+);
+
+const unifiedWeeklyMetrics = buildWeeklySummary([
+    makeUnifiedFocusLog(1060, 'Generic one', ['Squat'], { duration: 20 }),
+    makeUnifiedFocusLog(1061, 'Generic two', ['Running'], { duration: 40 })
+], unifiedFocusAsOf);
+assert.equal(unifiedWeeklyMetrics.sessions, 2);
+assert.equal(unifiedWeeklyMetrics.minutes, 60);
+assert.equal(unifiedWeeklyMetrics.avgSession, 30);
+assert.equal(unifiedWeeklyMetrics.focus, 'Mixed focus',
+    'Classification changes leave weekly session, duration, and average calculations intact.');
+
 const recommendation = buildNextRecommendation([
-    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-26' },
-    { name: 'Stretch & reset', location: 'home', duration: 15, date: '2026-10-27' },
-    { name: 'Chair squat flow', location: 'home', duration: 25, date: '2026-10-28' }
+    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-26', exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+    { name: 'Stretch & reset', location: 'home', duration: 15, date: '2026-10-27', exercises: [{ name: 'Yoga', sets: 2, reps: 8 }] },
+    { name: 'Chair squat flow', location: 'home', duration: 25, date: '2026-10-28', exercises: [{ name: 'Squat', sets: 2, reps: 8 }] }
 ], 'balanced', 'home');
 assert.equal(recommendation.badge, 'Recommended next step');
 assert.ok(recommendation.title.toLowerCase().includes('move') || recommendation.reason.toLowerCase().includes('session'));
-assert.ok(recommendation.reason.toLowerCase().includes('cardio') || recommendation.reason.toLowerCase().includes('mobility') || recommendation.reason.toLowerCase().includes('strength'));
+assert.ok(recommendation.reason.toLowerCase().includes('mixed'));
 
 const cardioHeavyRecommendation = buildNextRecommendation([
-    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-23' },
-    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-24' },
-    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-25' },
-    { name: 'March in place', location: 'home', duration: 15, date: '2026-10-26' }
+    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-23', exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-24', exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-25', exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+    { name: 'March in place', location: 'home', duration: 15, date: '2026-10-26', exercises: [{ name: 'Walking', sets: 2, reps: 8 }] }
 ], 'balanced', 'home');
 assert.ok(cardioHeavyRecommendation.reason.toLowerCase().includes('balance') || cardioHeavyRecommendation.reason.toLowerCase().includes('recovery') || cardioHeavyRecommendation.reason.toLowerCase().includes('mobility'));
 assert.equal(cardioHeavyRecommendation.focus, 'mobility');
@@ -3544,9 +4703,9 @@ const historyAwareCoachReply = buildCoachReply('make me a plan', {
     goal: 'balanced',
     mode: 'home',
     logs: [
-        { name: 'Feel-good cardio', location: 'home', duration: 20 },
-        { name: 'Feel-good cardio', location: 'home', duration: 20 },
-        { name: 'Feel-good cardio', location: 'home', duration: 20 }
+        { name: 'Feel-good cardio', location: 'home', duration: 20, date: phase102TodayKey, exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+        { name: 'Feel-good cardio', location: 'home', duration: 20, date: phase102TodayKey, exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+        { name: 'Feel-good cardio', location: 'home', duration: 20, date: phase102TodayKey, exercises: [{ name: 'Running', sets: 2, reps: 8 }] }
     ]
 });
 assert.match(historyAwareCoachReply.toLowerCase(), /balance|mobility|recovery|cardio/);
@@ -3597,15 +4756,15 @@ assert.ok(achievements.some(item => item.title.toLowerCase().includes('session')
 assert.ok(achievements.some(item => item.unlocked === true));
 
 const weeklySummary = buildWeeklySummary([
-    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-26' },
-    { name: 'Stretch & reset', location: 'home', duration: 15, date: '2026-10-27' },
-    { name: 'Chair squat flow', location: 'home', duration: 25, date: '2026-10-28' },
-    { name: 'Gym strength starter', location: 'gym', duration: 30, date: '2026-10-29' }
+    { name: 'Feel-good cardio', location: 'home', duration: 20, date: '2026-10-26', exercises: [{ name: 'Running', sets: 2, reps: 8 }] },
+    { name: 'Stretch & reset', location: 'home', duration: 15, date: '2026-10-27', exercises: [{ name: 'Yoga', sets: 2, reps: 8 }] },
+    { name: 'Chair squat flow', location: 'home', duration: 25, date: '2026-10-28', exercises: [{ name: 'Squat', sets: 2, reps: 8 }] },
+    { name: 'Gym strength starter', location: 'gym', duration: 30, date: '2026-10-29', exercises: [{ name: 'Bench press', sets: 2, reps: 8 }] }
 ], new Date(2026, 9, 29, 12));
 assert.ok(weeklySummary);
 assert.equal(weeklySummary.sessions, 4);
 assert.equal(weeklySummary.minutes, 90);
-assert.ok(weeklySummary.focus.toLowerCase().includes('cardio') || weeklySummary.focus.toLowerCase().includes('strength') || weeklySummary.focus.toLowerCase().includes('mobility'));
+assert.equal(weeklySummary.focus, 'Mixed focus');
 assert.ok(weeklySummary.headline.toLowerCase().includes('week') || weeklySummary.headline.toLowerCase().includes('momentum'));
 
 const recoveryStatus = buildRecoveryStatus([

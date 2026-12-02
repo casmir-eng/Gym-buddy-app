@@ -441,7 +441,7 @@
                   <th>LOCATION</th>
                   <th>DURATION</th>
                   <th>FEELING</th>
-                  <th>EXERCISE DETAILS</th>
+                  <th>EXERCISES</th>
                   <th>ACTION</th>
                 </tr>
               </thead>
@@ -734,25 +734,66 @@
           </select></label><label class="log-date-field">Workout date<input id="logDate" type="date" required /></label>
         <fieldset class="exercise-details-fieldset">
           <legend>Optional exercise details</legend>
-          <label>Movement<input id="logMovement" maxlength="60" placeholder="e.g. Goblet squat" /></label>
-          <div class="form-row">
-            <label>Sets<input id="logSets" type="number" min="0" max="99" inputmode="numeric" placeholder="—" /></label>
-            <label>Reps per set<input id="logReps" type="number" min="0" max="999" inputmode="numeric"
-                placeholder="—" /></label>
-          </div>
-          <div class="form-row">
-            <label>Weight (optional)<input id="logWeight" type="number" min="0" max="9999" step="0.5"
-                inputmode="decimal" placeholder="—" /></label>
-            <label>Unit<select id="logWeightUnit">
-                <option value="kg">kg</option>
-                <option value="lb">lb</option>
-              </select></label>
-          </div>
-          <small>Track one movement to notice changes in sets, reps, or load over time.</small>
+          <p class="exercise-details-help">Add the movements you completed. Sets, reps, weight, and notes are recorded
+            separately for each exercise.</p>
+          <div id="logExerciseList" class="log-exercise-list" aria-live="polite"></div>
+          <button type="button" class="secondary-button add-log-exercise" id="addLogExercise">Add exercise</button>
         </fieldset>
+        <label class="log-workout-notes">Workout notes (optional)
+          <textarea id="logNotes" rows="3" maxlength="2000"
+            placeholder="How did the session go?"></textarea>
+        </label>
+        <p class="log-validation-message" id="logValidationMessage" role="alert" hidden></p>
         <div class="modal-actions"><button type="button" class="secondary-button" id="cancelLog">Cancel</button><button
             type="submit" class="primary-button" id="saveLogButton">Save workout <span>✓</span></button></div>
       </form>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="workoutDetailsModal" aria-hidden="true">
+    <div class="modal workout-details-modal" role="dialog" aria-modal="true" aria-labelledby="workoutDetailsName"
+      tabindex="-1">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">WORKOUT HISTORY</p>
+          <h2 id="workoutDetailsName">Workout details</h2>
+        </div>
+        <button class="icon-button" id="closeWorkoutDetails" type="button" aria-label="Close workout details">×</button>
+      </div>
+      <div class="workout-details-summary">
+        <div class="workout-detail-item workout-detail-duration">
+          <span>Duration</span>
+          <strong id="workoutDetailsDuration"></strong>
+        </div>
+        <div class="workout-detail-item">
+          <span>Completed</span>
+          <strong id="workoutDetailsDate"></strong>
+        </div>
+        <div class="workout-detail-item">
+          <span>Location</span>
+          <strong id="workoutDetailsLocation"></strong>
+        </div>
+        <div class="workout-detail-item">
+          <span>Feeling</span>
+          <strong id="workoutDetailsFeeling"></strong>
+        </div>
+      </div>
+      <section class="workout-details-notes" id="workoutDetailsNotesSection" aria-labelledby="workoutDetailsNotesHeading" hidden>
+        <h3 id="workoutDetailsNotesHeading">Workout notes</h3>
+        <p id="workoutDetailsNotes"></p>
+      </section>
+      <section class="workout-details-exercises" aria-labelledby="workoutDetailsExerciseHeading">
+        <h3 id="workoutDetailsExerciseHeading">Exercise details</h3>
+        <p class="workout-details-empty" id="workoutDetailsExerciseEmpty" hidden>
+          No exercise details were recorded for this workout.
+        </p>
+        <div class="workout-details-recorded" id="workoutDetailsExerciseRecorded" hidden>
+          <div class="workout-details-exercise-list" id="workoutDetailsExerciseList"></div>
+        </div>
+      </section>
+      <div class="workout-details-actions">
+        <button type="button" class="secondary-button" data-detail-edit>Correct Record</button>
+        <button type="button" class="danger-button" data-detail-delete>Delete workout</button>
+      </div>
     </div>
   </div>
   <div class="modal-backdrop" id="workoutPlanModal" aria-hidden="true">
