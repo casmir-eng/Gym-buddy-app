@@ -1297,7 +1297,7 @@ a {
 }
 
 .section-heading h2,
-.panel h3 {
+.panel :is(h2, h3) {
     font-family: Manrope, sans-serif;
     letter-spacing: -.6px;
     margin: 0;
@@ -1331,7 +1331,7 @@ a {
     margin-bottom: 14px
 }
 
-.weekly-summary-header h3 {
+.weekly-summary-header :is(h2, h3) {
     margin: 0;
     font-size: clamp(18px, 1.7vw, 22px);
     line-height: 1.3;
@@ -1685,7 +1685,7 @@ a {
     margin-bottom: 6px
 }
 
-.panel-heading h3 {
+.panel-heading :is(h2, h3) {
     font-size: 20px
 }
 
@@ -2422,6 +2422,69 @@ a {
     gap: 16px
 }
 
+#page-progress .progress-jump-nav {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin: -10px 0 20px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-card);
+}
+
+#page-progress .progress-jump-label {
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+#page-progress .progress-jump-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#page-progress .progress-jump-nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 4px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+#page-progress .progress-jump-nav a:hover {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+}
+
+#page-progress .progress-jump-nav a:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+}
+
+#page-progress :is(
+    #weeklySummary,
+    #fitnessAssessmentHeading,
+    #progressOverview,
+    #achievementTracker,
+    #progressInsights,
+    #exerciseProgress,
+    #habitCalendarPanel,
+    #workoutLogHeading
+) {
+    scroll-margin-top: 20px;
+}
+
 .insight-panel {
     margin-top: 18px;
     box-shadow: none
@@ -2520,7 +2583,7 @@ a {
     border-top: 1px solid #e7eee8
 }
 
-.exercise-progress-details-heading h4 {
+.exercise-progress-details-heading h3 {
     margin: 0;
     font-size: 17px
 }
@@ -2601,7 +2664,7 @@ a {
     background: #f8faf8
 }
 
-.exercise-weight-chart h5 {
+.exercise-weight-chart h4 {
     margin: 0 0 6px;
     font-size: 13px
 }
@@ -2790,11 +2853,12 @@ a {
     border: 1px solid #e5efe6
 }
 
-.habit-weekdays,
-.habit-month-grid {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 8px
+.habit-calendar-table {
+    width: calc(100% + 16px);
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 8px;
+    margin: -8px
 }
 
 .habit-weekdays {
@@ -2803,11 +2867,15 @@ a {
     letter-spacing: .09em;
     text-transform: uppercase;
     font-weight: 700;
-    padding: 0 4px
 }
 
-.habit-weekdays span {
+.habit-weekdays th {
+    padding: 0 4px;
     text-align: center
+}
+
+.habit-month-grid td {
+    padding: 0
 }
 
 .habit-cell {
@@ -2822,7 +2890,8 @@ a {
     font-weight: 700;
     border: 1px solid #dfeae0;
     transition: transform .2s ease, box-shadow .2s ease, background .2s ease, opacity .2s ease;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6)
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    position: relative
 }
 
 .habit-cell.current-month {
@@ -2833,17 +2902,11 @@ a {
     opacity: .42
 }
 
-.habit-cell:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 6px 12px rgba(73, 110, 88, 0.10)
-}
-
 .habit-cell.active {
     background: linear-gradient(135deg, #cfeed8 0%, #a8d9ba 35%, #7dc59b 100%);
     color: #204b3a;
     border-color: #8bc4a4;
     box-shadow: 0 10px 18px rgba(104, 162, 127, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-    position: relative;
     overflow: hidden
 }
 
@@ -2853,6 +2916,20 @@ a {
     inset: 5px;
     border-radius: 9px;
     border: 1px solid rgba(33, 78, 59, 0.20)
+}
+
+.habit-calendar-sr-only,
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0
 }
 
 .progress-highlight {
@@ -3410,6 +3487,74 @@ td:last-child {
     color: #b9d5c1;
     font-size: 11px;
     line-height: 1.5
+}
+
+.guided-exercise-toggle {
+    margin-top: 12px
+}
+
+.guided-exercise-recorded {
+    margin: 8px 0 0 !important;
+    color: #b9efcf !important;
+    font-size: 12px !important
+}
+
+.guided-exercise-form[hidden] {
+    display: none
+}
+
+.guided-exercise-form {
+    display: grid;
+    gap: 9px;
+    min-width: 0;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #41604e
+}
+
+.guided-exercise-form label {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    color: #e2eee5;
+    font-size: 11px;
+    font-weight: 600
+}
+
+.guided-exercise-form input,
+.guided-exercise-form select,
+.guided-exercise-form textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 9px;
+    border: 1px solid #557565;
+    border-radius: 7px;
+    background: #162f27;
+    color: #fff;
+    font: inherit
+}
+
+.guided-exercise-measures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    min-width: 0
+}
+
+.guided-exercise-measures.guided-exercise-load {
+    grid-template-columns: minmax(0, 1fr) 70px
+}
+
+.guided-exercise-form textarea {
+    min-height: 54px;
+    resize: vertical
+}
+
+.guided-exercise-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px
 }
 
 .timer-status {
@@ -4357,6 +4502,21 @@ td:last-child {
     line-height: 1.5
 }
 
+.log-exercise-empty {
+    margin: 0;
+    padding: 12px;
+    border: 1px dashed var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    font-size: 11px;
+    line-height: 1.5
+}
+
+.log-exercise-empty[hidden] {
+    display: none
+}
+
 .log-exercise-list {
     display: grid;
     gap: 10px;
@@ -4381,8 +4541,23 @@ td:last-child {
 }
 
 .log-exercise-entry-heading strong {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 4px 8px;
+    border: 1px solid rgba(183, 243, 74, .22);
+    border-radius: 8px;
+    background: rgba(183, 243, 74, .08);
     color: var(--color-text);
-    font-size: 11px
+    font-size: 11px;
+    font-weight: 800
+}
+
+.log-exercise-field-meta {
+    margin-left: 4px;
+    color: var(--color-text-secondary);
+    font-size: 9px;
+    font-weight: 600
 }
 
 .log-exercise-entry .form-row {
@@ -5805,6 +5980,18 @@ body {
         background: var(--color-card);
     }
 
+    .app-shell:not(.nav-layout-top) .sidebar:not(.open) {
+        visibility: hidden;
+        pointer-events: none;
+        transition: transform .25s, visibility 0s linear .25s;
+    }
+
+    .app-shell:not(.nav-layout-top) .sidebar.open {
+        visibility: visible;
+        pointer-events: auto;
+        transition-delay: 0s;
+    }
+
     .sidebar.open {
         box-shadow: 16px 0 48px rgba(0, 0, 0, 0.55);
     }
@@ -7099,7 +7286,7 @@ button:disabled {
     margin: 0 0 5px;
 }
 
-#page-dashboard .weekly-summary-header h3 {
+#page-dashboard .weekly-summary-header :is(h2, h3) {
     color: var(--color-text);
     font-family: var(--font-display);
     font-size: clamp(17px, 2vw, 21px);
@@ -8468,7 +8655,7 @@ html[data-theme="light"] .workout-row strong,
 html[data-theme="light"] .tutorial-item strong,
 html[data-theme="light"] .guided-workout-name,
 html[data-theme="light"] .modal-top h2,
-html[data-theme="light"] .weekly-summary-header h3,
+html[data-theme="light"] .weekly-summary-header :is(h2, h3),
 html[data-theme="light"] .plan-header h3,
 html[data-theme="light"] .next-recommendation h4,
 html[data-theme="light"] .level-plan-day-title,
@@ -9226,6 +9413,10 @@ html[data-theme="light"] #page-coach .recovery-card {
     margin-top: 3px;
 }
 
+#page-dashboard #dashboardTodayWorkout[hidden] {
+    display: none;
+}
+
 #page-dashboard .dashboard-plan-actions .primary-button {
     min-height: 46px;
     padding: 11px 18px;
@@ -9390,10 +9581,17 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
     backdrop-filter: blur(10px);
 }
 
+body:has(#logModal.workout-complete-mode.open) {
+    overflow: hidden;
+}
+
 #logModal.workout-complete-mode .workout-log-modal {
     width: min(520px, 100%);
+    max-height: min(760px, calc(100vh - 32px));
     max-height: min(760px, calc(100dvh - 32px));
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: 28px;
     border: 1px solid rgba(183, 243, 74, 0.18);
     border-radius: 24px;
@@ -9485,6 +9683,119 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
     gap: 14px;
 }
 
+#logModal .completion-review-summary {
+    display: contents;
+}
+
+#logModal.workout-complete-mode .completion-review-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid rgba(183, 243, 74, 0.22);
+    border-radius: 18px;
+    background:
+        radial-gradient(ellipse at 0% 0%, rgba(183, 243, 74, 0.07), transparent 55%),
+        #141c25;
+}
+
+#logModal.workout-complete-mode .completion-review-header {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    min-width: 0;
+}
+
+#logModal.workout-complete-mode .completion-review-header h3 {
+    flex: 1 1 120px;
+    min-width: 0;
+    margin: 0;
+    color: #b6c3ce;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+#logModal.workout-complete-mode .completion-status-badge {
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin: 0;
+    padding: 6px 9px;
+    border: 1px solid rgba(183, 243, 74, 0.28);
+    border-radius: 999px;
+    background: rgba(183, 243, 74, 0.1);
+    color: #c8fa70;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    text-align: center;
+}
+
+#logModal.workout-complete-mode .completion-status-badge.is-partial {
+    border-color: rgba(255, 190, 105, 0.35);
+    background: rgba(255, 190, 105, 0.1);
+    color: #ffd08b;
+}
+
+#logModal.workout-complete-mode .completion-status-badge.is-unavailable {
+    border-color: #3a4652;
+    background: #1d2630;
+    color: #bac4ce;
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-name-field {
+    grid-column: 1 / -1;
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-duration-row {
+    display: contents;
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-date-field {
+    display: grid;
+    min-width: 0;
+    gap: 8px;
+    padding: 14px 12px 15px;
+    border: 1px solid rgba(183, 243, 74, 0.18);
+    border-radius: 16px;
+    background: rgba(183, 243, 74, 0.045);
+    color: #d3dfc5;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-date-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px;
+    border: 1px solid #303b48;
+    border-radius: 10px;
+    background: #111820;
+    color: #f8fafc;
+    font-size: 12px;
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-date-field input:focus {
+    border-color: rgba(183, 243, 74, 0.7);
+    box-shadow: 0 0 0 3px rgba(183, 243, 74, 0.08);
+}
+
+#logModal.workout-complete-mode .completion-review-summary .log-name-field input:focus-visible,
+#logModal.workout-complete-mode .completion-review-summary .log-date-field input:focus-visible,
+#logModal.workout-complete-mode #logDuration:focus-visible {
+    outline: 2px solid #b7f34a;
+    outline-offset: 3px;
+}
+
 #logModal.workout-complete-mode .log-name-field,
 #logModal.workout-complete-mode .log-date-field {
     color: #b6c3ce;
@@ -9504,21 +9815,118 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
 
 #logModal.workout-complete-mode .exercise-details-fieldset {
     display: grid;
+    gap: 14px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid #303b48;
+    border-radius: 16px;
+    background: #141c25;
+}
+
+#logModal.workout-complete-mode .exercise-details-fieldset legend {
+    margin-bottom: 0;
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+#logModal.workout-complete-mode .exercise-details-help {
+    max-width: 58ch;
+    margin: -4px 0 0;
+    color: #aab8c5;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+#logModal.workout-complete-mode .log-exercise-list {
+    gap: 12px;
 }
 
 #logModal.workout-complete-mode .log-exercise-entry {
-    border-color: #303b48;
-    background: #111820;
+    gap: 12px;
+    padding: 14px;
+    border-color: #35414e;
+    border-radius: 14px;
+    background: linear-gradient(145deg, #18222c, #111820);
+    box-shadow: 0 5px 16px rgba(2, 8, 16, 0.18);
+}
+
+#logModal.workout-complete-mode .log-exercise-entry label {
+    display: block;
+    min-width: 0;
+    color: #cbd5df;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.45;
+}
+
+#logModal.workout-complete-mode .log-exercise-entry input,
+#logModal.workout-complete-mode .log-exercise-entry select,
+#logModal.workout-complete-mode .log-exercise-entry textarea {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin-top: 7px;
+    border-color: #35414e;
+    border-radius: 10px;
+    background: #0f161e;
+    color: #f8fafc;
+    font-size: 12px;
+}
+
+#logModal.workout-complete-mode .log-exercise-entry input:focus-visible,
+#logModal.workout-complete-mode .log-exercise-entry select:focus-visible,
+#logModal.workout-complete-mode .log-exercise-entry textarea:focus-visible {
+    border-color: #b7f34a;
+    outline: 2px solid rgba(183, 243, 74, 0.55);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px rgba(183, 243, 74, 0.1);
 }
 
 #logModal.workout-complete-mode .log-exercise-entry-heading strong {
+    border-color: rgba(183, 243, 74, .2);
+    background: rgba(183, 243, 74, .08);
     color: #f8fafc;
 }
 
+#logModal.workout-complete-mode .log-exercise-empty {
+    padding: 14px;
+    border: 1px dashed #465361;
+    border-left: 3px solid #b7f34a;
+    border-radius: 12px;
+    background: #111820;
+    color: #b6c3ce;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+#logModal.workout-complete-mode .log-exercise-field-meta {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 5px;
+    padding: 2px 6px;
+    border: 1px solid #3a4652;
+    border-radius: 999px;
+    background: #1d2630;
+    color: #8f9daa;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1.3;
+    text-transform: uppercase;
+}
+
 #logModal.workout-complete-mode .log-exercise-remove {
+    flex: 0 0 auto;
+    min-width: 82px;
+    min-height: 38px;
     border-color: #303b48;
     background: #1d2630;
     color: #a7b3bf;
+    font-size: 11px;
+    font-weight: 700;
 }
 
 #logModal.workout-complete-mode .log-exercise-remove:hover {
@@ -9606,11 +10014,18 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
 }
 
 #logModal.workout-complete-mode .modal-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     align-items: center;
     gap: 12px;
     margin-top: 2px;
+    padding: 12px 0 2px;
+    border-top: 1px solid #303b48;
+    background: #11171e;
+    box-shadow: 0 -8px 18px rgba(2, 8, 16, 0.24);
 }
 
 #logModal.workout-complete-mode #cancelLog {
@@ -9647,7 +10062,9 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
 
 #logModal.workout-complete-mode #cancelLog:focus-visible,
 #logModal.workout-complete-mode #saveLogButton:focus-visible,
-#logModal.workout-complete-mode #closeModal:focus-visible {
+#logModal.workout-complete-mode #closeModal:focus-visible,
+#logModal.workout-complete-mode .log-exercise-remove:focus-visible,
+#logModal.workout-complete-mode .add-log-exercise:focus-visible {
     outline: 2px solid #b7f34a;
     outline-offset: 3px;
 }
@@ -9659,9 +10076,22 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
 
     #logModal.workout-complete-mode .workout-log-modal {
         width: 100%;
+        max-height: calc(100vh - 20px);
         max-height: calc(100dvh - 20px);
         padding: 20px 16px;
         border-radius: 20px;
+    }
+
+    #logModal.workout-complete-mode .completion-review-summary {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+        padding: 14px;
+    }
+
+    #logModal.workout-complete-mode .completion-review-summary .log-name-field,
+    #logModal.workout-complete-mode .completion-review-summary .log-duration-field,
+    #logModal.workout-complete-mode .completion-review-summary .log-date-field {
+        grid-column: 1 / -1;
     }
 
     #logModal.workout-complete-mode .exercise-details-fieldset {
@@ -9673,12 +10103,33 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
     }
 
     #logModal.workout-complete-mode .modal-actions {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 5px;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 10px;
+        padding-top: 10px;
     }
 
     #logModal.workout-complete-mode #saveLogButton {
-        grid-row: 1;
+        grid-row: auto;
+        min-height: 48px;
+    }
+}
+
+@media (max-width: 360px) {
+    #logModal.workout-complete-mode .completion-review-header {
+        align-items: flex-start;
+    }
+
+    #logModal.workout-complete-mode .completion-review-header h3 {
+        flex-basis: 100%;
+    }
+
+    #logModal.workout-complete-mode .log-exercise-entry .log-exercise-measures,
+    #logModal.workout-complete-mode .log-exercise-entry .log-exercise-load {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #logModal.workout-complete-mode .log-exercise-entry {
+        padding: 12px;
     }
 }
 
@@ -9929,5 +10380,11 @@ html[data-theme="light"] #page-dashboard .dashboard-plan-orbit {
         width: 100%;
         padding-inline: 8px;
         font-size: 12px;
+    }
+}
+
+@media (max-width: 360px) {
+    .weekly-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }

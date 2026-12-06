@@ -33,9 +33,10 @@ evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     getWorkoutStepDurationSeconds, getGuidedWorkoutStepDurations, getWorkoutDurationMinutes,
     getActiveWorkoutDurationMinutes, getWorkoutCompletionDurationMinutes,
     normalizeActiveWorkoutTimer, getRestoredActiveWorkoutTimer, normalizeActiveWorkoutSession,
+    normalizeActiveWorkoutExerciseResults, upsertActiveWorkoutExerciseResult,
     getActiveWorkoutElapsedMilliseconds, formatActiveWorkoutDurationClock,
     pauseActiveWorkoutSession, resumeActiveWorkoutSession,
-    completeActiveWorkoutSession, formatWorkoutElapsedTime,
+    completeActiveWorkoutSession, getWorkoutCompletionStatusLabel, formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds, getTimerRemainingSeconds,
     buildPerformanceSnapshot, buildExerciseProgressHistory, buildExerciseWeightCharts, tutorials,
     getExerciseImageUrl, getTutorialImageFrames, getWorkoutImagePath, getExerciseImagePath,
@@ -611,6 +612,10 @@ assert.equal(validateWorkoutLog({
 }).valid, true, 'Weight and notes are optional for a valid exercise.');
 assert.equal(validateWorkoutLog({
     ...exerciseValidationBase,
+    exercises: [{ name: 'Bodyweight squat', sets: 3, reps: 12, weight: '', notes: '' }]
+}).valid, true, 'Blank optional weight and notes do not block saving.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
     exercises: [{}, { id: 'blank', name: '', sets: '', reps: '', weight: '', notes: '' }]
 }).valid, true, 'Empty optional exercise entries are ignored.');
 assert.deepEqual(normalizeWorkoutExercises([
@@ -628,6 +633,14 @@ assert.equal(validateWorkoutLog({
     ...exerciseValidationBase,
     exercises: [{ name: '', sets: 3, reps: 8 }]
 }).valid, false, 'A nonempty exercise entry requires a name.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: '', reps: 8 }]
+}).valid, false, 'A nonempty exercise entry requires sets.');
+assert.equal(validateWorkoutLog({
+    ...exerciseValidationBase,
+    exercises: [{ name: 'Squat', sets: 3, reps: '' }]
+}).valid, false, 'A nonempty exercise entry requires reps.');
 assert.equal(validateWorkoutLog({
     ...exerciseValidationBase,
     exercises: ['not an exercise object']
@@ -2893,6 +2906,149 @@ assert.equal(JSON.stringify(failedKeepMissedState.trainingPlan), beforeFailedKee
 const scriptSource = fs.readFileSync(path.join(__dirname, 'script.js'), 'utf8');
 const setupMarkup = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const styleSource = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+assert.match(setupMarkup,
+    /<button class="mobile-menu" id="mobileMenu" type="button" aria-label="Open navigation"\s+aria-controls="sidebar" aria-expanded="false">/,
+    'The mobile navigation control starts closed and identifies the sidebar it controls.');
+const mobileNavigationSource = scriptSource.match(/function setMobileNavigationOpen\(open, restoreFocus = true\) \{([\s\S]*?)\n  \}/);
+assert.ok(mobileNavigationSource, 'Mobile navigation open and close state uses one helper.');
+assert.match(mobileNavigationSource[1], /menuButton\.setAttribute\("aria-expanded", String\(shouldOpen\)\)/,
+    'The mobile navigation helper exposes whether the drawer is expanded.');
+assert.match(mobileNavigationSource[1], /menuButton\.setAttribute\("aria-label", shouldOpen \? "Close navigation" : "Open navigation"\)/,
+    'The menu button label reflects its current action.');
+assert.match(mobileNavigationSource[1], /sidebar\.inert = isMobileDrawer/,
+    'A closed mobile drawer is inert so its contents cannot receive keyboard focus.');
+assert.match(mobileNavigationSource[1], /sidebar\.setAttribute\("aria-hidden", String\(isMobileDrawer\)\)/,
+    'The closed mobile drawer is hidden from assistive technology while desktop navigation remains available.');
+assert.match(mobileNavigationSource[1], /sidebar\.querySelector\("\.nav-link"\)\?\.focus\(\)/,
+    'Opening the drawer moves keyboard focus to its first navigation link.');
+assert.match(mobileNavigationSource[1], /sidebar\.contains\(document\.activeElement\)[\s\S]*?menuButton\.focus\(\)/,
+    'Closing the drawer restores focus when it would otherwise remain in hidden navigation.');
+assert.match(mobileNavigationSource[1], /window\.innerWidth <= 800[\s\S]*?nav-layout-top/,
+    'The drawer open state applies only to the mobile sidebar navigation mode.');
+assert.match(scriptSource,
+    /\$\("#mobileMenu"\)\.addEventListener\("click", \(\) => \{\s*setMobileNavigationOpen\(!\$\("#sidebar"\)\.classList\.contains\("open"\)\);\s*\}\);/,
+    'The menu button opens and closes the mobile drawer through the accessible state helper.');
+assert.match(scriptSource,
+    /document\.addEventListener\("keydown", \(event\) => \{\s*if \(event\.key === "Escape"[\s\S]*?setMobileNavigationOpen\(false\);/,
+    'Escape closes an open mobile drawer and uses the same focus-restoring path.');
+assert.match(scriptSource,
+    /if \(\$\("#sidebar"\)\.classList\.contains\("open"\)\) setMobileNavigationOpen\(false\)/,
+    'Following a sidebar link closes the drawer without leaving focus inside it.');
+assert.match(scriptSource,
+    /window\.addEventListener\("resize", \(\) => \{\s*keepActiveNavigationVisible\(\);\s*setMobileNavigationOpen\(false\);/,
+    'Resizing into mobile mode closes and hides the drawer, restoring focus if needed.');
+assert.match(styleSource,
+    /@media \(max-width: 800px\) \{[\s\S]*?\.app-shell:not\(\.nav-layout-top\) \.sidebar:not\(\.open\)\s*\{\s*visibility: hidden;\s*pointer-events: none;/,
+    'The closed mobile sidebar is hidden from focus navigation without altering desktop visibility.');
+assert.match(styleSource,
+    /\.app-shell:not\(\.nav-layout-top\) \.sidebar\.open\s*\{\s*visibility: visible;\s*pointer-events: auto;/,
+    'Opening the mobile drawer restores its visibility and pointer interaction.');
+assert.match(styleSource,
+    /transition: transform \.25s, visibility 0s linear \.25s;[\s\S]*?\.app-shell:not\(\.nav-layout-top\) \.sidebar\.open\s*\{[\s\S]*?transition-delay: 0s;/,
+    'The drawer keeps its existing slide transition before becoming visually hidden.');
+const progressPageMarkup = setupMarkup.match(/<section class="page" id="page-progress">([\s\S]*?)<\/section>\s*<section class="page" id="page-timer">/);
+assert.ok(progressPageMarkup, 'The Progress page markup remains available for navigation checks.');
+const progressJumpNav = progressPageMarkup[1].match(/<nav class="progress-jump-nav" aria-label="Progress page sections">([\s\S]*?)<\/nav>/);
+assert.ok(progressJumpNav, 'The Progress page provides a labelled semantic section-navigation landmark.');
+const progressJumpTargets = [
+    ['weeklySummary', 'Weekly snapshot'],
+    ['fitnessAssessmentHeading', 'Fitness assessment'],
+    ['progressOverview', 'Activity overview'],
+    ['achievementTracker', 'Achievement tracker'],
+    ['progressInsights', 'Progress insights'],
+    ['exerciseProgress', 'Exercise progress'],
+    ['habitCalendarPanel', 'Habit calendar'],
+    ['workoutLogHeading', 'Workout log']
+];
+for (const [targetId, label] of progressJumpTargets) {
+    assert.match(progressJumpNav[1], new RegExp(`<a href="#${targetId}">${label}<\\/a>`),
+        `The ${label} quick link targets its existing Progress section.`);
+    assert.equal(
+        (progressPageMarkup[1].match(new RegExp(`id="${targetId}"`, 'g')) || []).length,
+        1,
+        `The ${label} quick-link target exists exactly once within the Progress page.`
+    );
+}
+const progressSectionOrder = [
+    'weeklySummary',
+    'progressOverview',
+    'fitnessAssessmentHeading',
+    'progressInsights',
+    'exerciseProgress',
+    'habitCalendarPanel',
+    'achievementTracker',
+    'workoutLogHeading'
+].map((targetId) => progressPageMarkup[1].indexOf(`id="${targetId}"`));
+assert.ok(progressSectionOrder.every((position) => position >= 0),
+    'Every major Progress section in the requested order exists.');
+assert.deepEqual(progressSectionOrder, [...progressSectionOrder].sort((a, b) => a - b),
+    'The Progress sections follow the requested order from Weekly Snapshot through Workout Log.');
+assert.equal((progressPageMarkup[1].match(/<h1\b/g) || []).length, 1,
+    'The Progress page has exactly one main H1.');
+assert.match(progressPageMarkup[1], /<section class="progress-overview" id="progressOverview" aria-labelledby="progressOverviewHeading">[\s\S]*?<h2 class="visually-hidden" id="progressOverviewHeading">Activity overview<\/h2>/,
+    'Activity Overview is a labelled section with an H2 without adding visible content.');
+assert.match(progressPageMarkup[1], /<h3 class="eyebrow">TOTAL WORKOUTS<\/h3>/,
+    'The all-time totals card has an H3 heading.');
+assert.match(progressPageMarkup[1], /<h2 id="fitnessAssessmentHeading">Fitness assessment<\/h2>/);
+assert.match(progressPageMarkup[1], /<h2>Progress insights<\/h2>/);
+assert.match(progressPageMarkup[1], /<h2>Exercise progress<\/h2>/);
+assert.match(progressPageMarkup[1], /<h2>Habit calendar<\/h2>/);
+assert.match(progressPageMarkup[1], /<h2>Achievement tracker<\/h2>/);
+assert.match(progressPageMarkup[1], /<h2 id="workoutLogHeading">Workout log<\/h2>/);
+assert.match(progressPageMarkup[1], /<h3>Training level<\/h3>[\s\S]*?<h3>Weekly movement goal<\/h3>[\s\S]*?<h3>Consistency checkpoint<\/h3>/,
+    'Activity Overview card headings remain H3 children of its H2.');
+assert.match(progressPageMarkup[1], /<h2 id="fitnessAssessmentHeading">Fitness assessment<\/h2>[\s\S]*?<h3>Assessment history<\/h3>/,
+    'Assessment history is nested under the Fitness Assessment H2.');
+const weeklySummaryRendererSource = scriptSource.match(/if \(weeklySummary\) weeklySummary\.innerHTML = `([\s\S]*?)`;/);
+assert.ok(weeklySummaryRendererSource, 'The dynamic Weekly Snapshot renderer remains available.');
+assert.match(weeklySummaryRendererSource[1], /<h2>\$\{escapeHTML\(weekly\.headline\)\}<\/h2>/,
+    'The dynamic Weekly Snapshot uses an H2.');
+const exerciseProgressRendererSource = scriptSource.match(/const historyMarkup = selected[\s\S]*?performanceSnapshot\.innerHTML = `([\s\S]*?)`;\s*\n\s*const movementList/);
+assert.ok(exerciseProgressRendererSource, 'The dynamic Exercise Progress renderer remains available.');
+assert.match(exerciseProgressRendererSource[0], /<h3>\$\{escapeHTML\(selected\.movement\)\}<\/h3>/,
+    'Selected exercise details use H3 headings under Exercise Progress.');
+assert.match(scriptSource, /<h4>Recorded weight · \$\{unit\}<\/h4>/,
+    'Weight chart headings are H4 subsections of the selected exercise detail.');
+assert.match(scriptSource, /history-card-title">\s*<h3>\$\{name\}<\/h3>/,
+    'Generated workout-history cards use H3 headings under Workout Log.');
+assert.match(setupMarkup, /<h2 id="workoutDetailsName">Workout details<\/h2>[\s\S]*?<h3 id="workoutDetailsNotesHeading">Workout notes<\/h3>[\s\S]*?<h3 id="workoutDetailsExerciseHeading">Exercise details<\/h3>/,
+    'Workout-details dialog subsections use H3 headings under the dialog H2.');
+assert.match(scriptSource, /workoutDetailsExerciseList"\)\.innerHTML = details\.exercises\.map\(\(exercise\) => `[\s\S]*?<h4>\$\{escapeHTML\(exercise\.name\)\}<\/h4>/,
+    'Generated exercise names use H4 headings below the dialog Exercise details H3.');
+assert.match(setupMarkup, /<h2 id="workoutPlanTitle">Workout plan<\/h2>[\s\S]*?<h3>Workout steps<\/h3>/,
+    'The workout-plan dialog keeps its H2 title and nested H3 subsection.');
+assert.match(styleSource, /\.weekly-summary-header :is\(h2, h3\)/,
+    'Weekly Snapshot retains its existing styling after its heading is promoted to H2.');
+assert.match(styleSource, /\.panel :is\(h2, h3\)[\s\S]*?font-size: 20px/,
+    'Panel heading styles cover both major H2 and nested H3 headings.');
+assert.match(styleSource, /\.exercise-progress-details-heading h3[\s\S]*?font-size: 17px/);
+assert.match(styleSource, /\.exercise-weight-chart h4[\s\S]*?font-size: 13px/);
+assert.equal((progressPageMarkup[1].match(/class="progress-jump-nav"/g) || []).length, 1,
+    'The Progress page has one compact section-navigation menu.');
+assert.match(styleSource, /#page-progress \.progress-jump-nav ul\s*\{[\s\S]*?flex-wrap:\s*wrap/,
+    'Progress quick links wrap naturally on narrower screens.');
+assert.match(styleSource, /#page-progress \.progress-jump-nav a:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-accent\)/,
+    'Progress quick links have a visible keyboard-focus indicator.');
+assert.match(styleSource, /#page-progress :is\([\s\S]*?#weeklySummary[\s\S]*?scroll-margin-top:\s*20px/,
+    'Progress navigation targets have scroll margin so section starts are not obscured.');
+const habitCalendarRendererSource = scriptSource.match(/if \(habitCalendar\) \{([\s\S]*?)\n    \}\n    if \(achievementGrid\)/);
+assert.ok(habitCalendarRendererSource, 'The Progress page has a dedicated habit-calendar renderer.');
+assert.match(habitCalendarRendererSource[1], /<table class="habit-calendar-table">/,
+    'The informational calendar uses native table semantics.');
+assert.match(habitCalendarRendererSource[1], /<caption class="habit-calendar-sr-only">Workout activity for \$\{escapeHTML\(monthLabel\)\}/,
+    'The calendar table has an accessible month and year caption.');
+assert.match(habitCalendarRendererSource[1], /<th scope="col" aria-label="\$\{full\}">/,
+    'Weekday column headers expose their full names to assistive technology.');
+assert.match(habitCalendarRendererSource[1], /const dateLabel = new Date\(`\$\{day\.date\}T12:00:00`\)\.toLocaleDateString/,
+    'Calendar cells derive a full accessible date from each unchanged date key.');
+assert.match(habitCalendarRendererSource[1], /const activityLabel = day\.active[\s\S]*?day\.logCount/,
+    'Calendar cell descriptions include the existing workout count.');
+assert.match(habitCalendarRendererSource[1], /const monthContext = day\.isCurrentMonth/,
+    'Adjacent-month dates are identified in their accessible descriptions.');
+assert.doesNotMatch(habitCalendarRendererSource[1], /tabindex|role="button"|<button/,
+    'Informational calendar days do not advertise keyboard interaction.');
+assert.match(styleSource, /\.habit-calendar-sr-only,\s*\.visually-hidden\s*\{[\s\S]*?clip-path:\s*inset\(50%\)/,
+    'Calendar date descriptions remain available to screen readers without changing the visual layout.');
 const modalManagerSource = scriptSource.match(/let activeModalBackdrop = null;([\s\S]*?)\n\n  function saveData\(\)/);
 assert.ok(modalManagerSource, 'A shared modal keyboard manager should be defined.');
 assert.match(modalManagerSource[1], /activeModalEscapeAction\(\)/,
@@ -3043,19 +3199,34 @@ assert.match(dashboardReadySource[0], /getDashboardWorkoutSelection\(appData\.tr
 assert.match(dashboardReadySource[0], /if \(\["rest", "completed"\]\.includes\(workoutSelection\.type\)\)/);
 assert.match(dashboardReadySource[0], /Today is a rest day/);
 assert.match(dashboardReadySource[0], /Next workout: \$\{dailyDisplay\.nextWorkout\.title\} on \$\{formatDate\(dailyDisplay\.nextWorkoutSession\.date\)\}/);
-assert.match(dashboardReadySource[0], /delete planLink\.dataset\.startWorkout/);
-assert.match(dashboardReadySource[0], /planLink\.dataset\.startWorkout = recommended\.id/);
-assert.match(dashboardReadySource[0], /planLink\.dataset\.scheduledSessionId = workoutSelection\.scheduledSessionId/);
+assert.match(dashboardReadySource[0], /dashboardPlanLink\.innerHTML = "View your plan/);
+assert.match(dashboardReadySource[0], /setDashboardWorkoutAction\(null\)/);
+assert.match(dashboardReadySource[0], /setDashboardWorkoutAction\(scheduledWorkout, todayPlan\.session\.id\)/);
+assert.match(dashboardReadySource[0], /setDashboardWorkoutAction\(recommended, workoutSelection\.scheduledSessionId\)/);
+assert.match(dashboardReadySource[0], /dashboardTodayWorkout\.dataset\.startWorkout = workout\.id/);
+assert.match(setupMarkup, /id="dashboardPlanLink"[^>]*data-go="beginner"[^>]*data-go-target="weeklyTrainingPlan"/,
+    'The Dashboard plan action targets the existing weekly Training Plan section.');
+assert.match(setupMarkup, /id="dashboardTodayWorkout"[^>]*hidden/,
+    'The separate Dashboard workout-start action is hidden unless a workout is scheduled today.');
+assert.match(setupMarkup, /class="level-plan panel" id="weeklyTrainingPlan"/,
+    'The navigation target is the existing weekly plan section.');
 assert.match(dashboardReadySource[0], /recommended\.description[\s\S]*?recommended\.duration/);
 assert.match(scriptSource, /document\.addEventListener\("click", e => \{ const b = e\.target\.closest\("\[data-start-workout\]"\); if \(b\) startWorkout\(b\.dataset\.startWorkout, b\.dataset\.planLevel, b\.dataset\.scheduledSessionId/,
-    'The Dashboard workout action starts the same workout and scheduled session displayed in its hero.');
-assert.match(scriptSource, /if \(b\.dataset\.go && !b\.dataset\.startWorkout\) goTo\(b\.dataset\.go\)/,
-    'The Dashboard CTA starts a scheduled workout instead of navigating away from that action.');
+    'The separate Dashboard workout action starts the same workout and scheduled session displayed in its hero.');
+assert.match(scriptSource, /if \(b\.dataset\.go && !b\.dataset\.startWorkout\) goTo\(b\.dataset\.go, b\.dataset\.goTarget\)/,
+    'Dashboard plan navigation passes its section target through the established route handler.');
+const goToSource = scriptSource.match(/function goTo\(page, targetId = ""\) \{([\s\S]*?)\n  \}\n  let setupWizardStep/);
+assert.ok(goToSource, 'The established page navigation function remains available.');
+assert.match(goToSource[1], /page === "beginner" && targetId \? document\.getElementById\(targetId\) : null/);
+assert.match(goToSource[1], /target\.scrollIntoView\(\{ behavior: "smooth", block: "start" \}\)/);
+assert.match(goToSource[1], /else window\.scrollTo\(\{ top: 0, behavior: "smooth" \}\)/);
 const beginnerPageSource = scriptSource.match(/function renderBeginnerPage\(\) \{([\s\S]*?)\n  \}\n\n  function renderLevelPlan/);
 assert.ok(beginnerPageSource, 'The Beginner Plan renderer remains available.');
 assert.match(beginnerPageSource[1], /getDailyTrainingPlanDisplay\(appData\.trainingPlan\)/);
 assert.match(beginnerPageSource[1], /Today is a scheduled rest day\. Rest and recover\./);
 assert.match(beginnerPageSource[1], /nextWorkoutSummary/);
+assert.match(beginnerPageSource[1], /\$\("#beginnerBackToDashboard"\)\.onclick = \(\) => goTo\("dashboard"\)/,
+    'The existing Back to overview control remains unchanged.');
 const dailyPlanRenderSource = scriptSource.match(/function renderDailyPlan\(\) \{([\s\S]*?)\n  \}\n\n  function setPlanFocus/);
 assert.ok(dailyPlanRenderSource, 'The compact daily plan renderer remains available.');
 assert.match(dailyPlanRenderSource[1], /\["rest", "completed"\]\.includes\(dailyDisplay\.type\)\s*\?\s*null/);
@@ -3099,12 +3270,84 @@ assert.match(scriptSource, /setMode\(appData\.mode\);\s*refreshFutureScheduledTr
     'Submitting setup refreshes future scheduled sessions from the chosen equipment preferences.');
 assert.match(scriptSource, /function finishActiveWorkoutSession[\s\S]*?openLogModal\(workout, null, elapsedSeconds, appData\.activeWorkoutSession\?\.scheduledSessionId \|\| selectedScheduledSessionId\)/,
     'Workout completion must pass its persisted scheduled-session ID into the log flow.');
+assert.match(scriptSource, /finishActiveWorkoutSession\(selectedWorkout, "full"\)/,
+    'Reaching the final guided step classifies the workout as fully completed.');
+const earlyFinishHandler = scriptSource.match(/\$\("#guidedFinishEarly"\)\.addEventListener\("click", \(\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(earlyFinishHandler, 'Guided workouts expose a Finish early action.');
+assert.match(setupMarkup, /id="guidedFinishEarly" disabled>Finish Early<\/button>/,
+    'Finish Early is initially disabled until a guided session is running.');
+assert.ok(earlyFinishHandler[1].indexOf('window.confirm(') < earlyFinishHandler[1].indexOf('finishActiveWorkoutSession('),
+    'Early completion requires confirmation before the active session changes.');
+assert.match(earlyFinishHandler[1], /if \(!window\.confirm\([\s\S]*?\)\) return;/,
+    'Cancelling early completion returns before any finish operation.');
+assert.match(earlyFinishHandler[1], /finishActiveWorkoutSession\(selectedWorkout, "partial"\)/,
+    'Confirming early completion classifies the workout as partially completed.');
+const finishActiveWorkoutSource = scriptSource.match(/function finishActiveWorkoutSession\([\s\S]*?\n  \}\n\n  function startSelectedWorkoutTimer/);
+assert.ok(finishActiveWorkoutSource, 'There is a single guarded finish transition for active workouts.');
+assert.match(finishActiveWorkoutSource[0], /activeSession\?\.status !== "running"/,
+    'Repeated finish actions cannot complete a session that is no longer running.');
+assert.match(scriptSource, /\$\("#guidedFinishEarly"\)\.disabled = !guidedWorkoutActive \|\| activeSession\?\.status !== "running"/,
+    'Finish early is available only while a guided session is running.');
+assert.match(scriptSource, /\.\.\.\(logCompletionStatus \? \{ completionStatus: logCompletionStatus \} : \{\}\)/,
+    'The completion classification is included in the existing workout-log payload when present.');
+assert.match(setupMarkup, /id="guidedExerciseToggle"[\s\S]*?aria-controls="guidedExerciseForm"/,
+    'Guided steps expose an explicit exercise-results control.');
+assert.match(setupMarkup, /id="guidedExerciseForm" hidden[\s\S]*?id="guidedExerciseName"[\s\S]*?id="guidedExerciseSets"[\s\S]*?id="guidedExerciseReps"[\s\S]*?id="guidedExerciseWeight"[\s\S]*?id="guidedExerciseUnit"[\s\S]*?id="guidedExerciseNotes"/,
+    'The guided completion form captures actual exercise details without prefilled plan values.');
+assert.match(scriptSource, /function normalizeActiveWorkoutExerciseResults\([\s\S]*?resultsByStep\.set\(stepIndex, normalized\)/,
+    'Confirmed results are validated and deduplicated by their stable guided-step index.');
+assert.match(scriptSource, /function upsertActiveWorkoutExerciseResult\([\s\S]*?entry\.stepIndex !== stepIndex/,
+    'Saving a correction replaces the existing result for that guided step.');
+const guidedExerciseSaveHandler = scriptSource.match(/\$\("#guidedExerciseForm"\)\.addEventListener\("submit", \(event\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(guidedExerciseSaveHandler, 'Exercise results save only through explicit form submission.');
+assert.match(guidedExerciseSaveHandler[1], /upsertActiveWorkoutExerciseResult[\s\S]*?persistActiveWorkoutSession/,
+    'Explicitly submitted exercise results are persisted in the active session.');
+assert.match(scriptSource, /renderGuidedWorkoutExerciseResult\(\);\s*setTimer\(seconds, "guided-step"\)/,
+    'Rendering the current step reloads saved results without deriving results from instruction text.');
+assert.match(scriptSource, /const confirmedExercises = completedSessionMatches[\s\S]*?activeSession\.completedExercises/,
+    'The completion form prepopulates only explicitly confirmed results from its matching active session.');
+assert.match(scriptSource, /renderLogExerciseRows\(existingExercises\.length[\s\S]*?confirmedExercises\.length[\s\S]*?getWorkoutLogExercises\(log\)/,
+    'Explicit guided results remain the completion form input and are not inferred from workout instructions.');
+assert.match(setupMarkup, /id="guidedExerciseRecorded" role="status"/,
+    'A saved guided exercise result is announced accessibly.');
+assert.match(styleSource, /\.guided-exercise-form\[hidden\]\s*\{\s*display:\s*none\s*\}/,
+    'The guided exercise editor respects its hidden state.');
 const completionModalSource = scriptSource.match(/function openLogModal\([\s\S]*?\n  function openActiveWorkoutCompletion/);
 assert.ok(completionModalSource, 'The workout completion form uses the existing log modal.');
 assert.match(completionModalSource[0], /completedSessionMatches[\s\S]*?getWorkoutCompletionDurationMinutes\(\s*activeSession/,
     'The completion duration field reads its default directly from the matching persisted session.');
 assert.match(completionModalSource[0], /completionDurationSessionId === activeSession\.sessionId[\s\S]*?preserveCompletionDuration/,
     'Reopening the same completion form retains a valid user correction.');
+assert.match(completionModalSource[0], /logCompletionStatus = isWorkoutTemplate[\s\S]*?activeSession\.completionStatus/,
+    'Reopening a restored completion form reads its completion classification from the active session.');
+assert.match(completionModalSource[0], /completionStatus\.textContent = getWorkoutCompletionStatusLabel\(logCompletionStatus\)/,
+    'The completion summary displays the exact status used by the save payload.');
+assert.match(setupMarkup, /<section class="completion-review-summary" aria-label="Workout summary">[\s\S]*?id="completionReviewHeader"[\s\S]*?id="completionStatus"[\s\S]*?id="logName"[\s\S]*?id="logDuration"[\s\S]*?id="logDate"[\s\S]*?<\/section>/,
+    'The completion summary contains the existing editable name, duration, and date fields.');
+assert.match(scriptSource, /duration: \$\("#logDuration"\)\.value/);
+assert.match(scriptSource, /date: \$\("#logDate"\)\.value/,
+    'Saving reads duration and date from the same editable fields displayed in the summary.');
+assert.match(styleSource, /#logModal\.workout-complete-mode \.completion-review-summary\s*\{\s*display:\s*grid/);
+assert.match(styleSource, /@media \(max-width: 560px\)[\s\S]*?#logModal\.workout-complete-mode \.completion-review-summary\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    'The completion summary uses a compact mobile layout.');
+assert.match(setupMarkup, /<legend>Exercise Review<\/legend>/,
+    'Exercise results have a clear review section heading.');
+assert.match(setupMarkup, /id="logExerciseEmptyState"[\s\S]*?No exercise results were recorded during this workout\.[\s\S]*?add exercises manually/i,
+    'The exercise review explains the empty state and manual entry option.');
+const logExerciseRendererSource = scriptSource.match(/function renderLogExerciseRows\([\s\S]*?\n  \}\n\n  function collectLogExerciseValues/);
+assert.ok(logExerciseRendererSource, 'The exercise review list has a dedicated renderer.');
+assert.match(logExerciseRendererSource[0], /recordedExercises\.forEach[\s\S]*?createLogExerciseRow\(exercise\)[\s\S]*?updateLogExerciseRowLabels\(\)[\s\S]*?logExerciseEmptyState"\)\.hidden = recordedExercises\.length > 0/,
+    'No recorded results render as an empty state instead of a blank exercise row.');
+const addExerciseHandler = scriptSource.match(/\$\("#addLogExercise"\)\.addEventListener\("click", \(\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(addExerciseHandler, 'The manual Add exercise handler remains available.');
+assert.match(addExerciseHandler[1], /createLogExerciseRow\(\)[\s\S]*?updateLogExerciseRowLabels\(\)[\s\S]*?logExerciseEmptyState"\)\.hidden = true/,
+    'Manually adding the first exercise replaces the empty state with an editable row.');
+assert.match(scriptSource, /function updateLogExerciseRowLabels\(\)[\s\S]*?Exercise \$\{index \+ 1\}[\s\S]*?Remove \$\{exerciseLabel\}/,
+    'Multiple exercise rows receive consistent visible numbers and accessible remove labels.');
+assert.match(scriptSource, /function createLogExerciseRow\([\s\S]*?Exercise name <span class="log-exercise-field-meta">Required<\/span>[\s\S]*?Sets <span class="log-exercise-field-meta">Required<\/span>[\s\S]*?Reps per set <span class="log-exercise-field-meta">Required<\/span>[\s\S]*?Weight <span class="log-exercise-field-meta">Optional<\/span>[\s\S]*?Exercise notes <span class="log-exercise-field-meta">Optional<\/span>/,
+    'Exercise rows identify required and optional fields.');
+assert.match(scriptSource, /logExerciseEmptyState"\)\.hidden = \$\("#logExerciseList"\)\.children\.length > 0/,
+    'Removing the final exercise restores the empty state.');
 assert.match(setupMarkup, /id="logExerciseList" class="log-exercise-list"/,
     'The existing workout form includes a shared list for repeatable exercise entries.');
 assert.match(setupMarkup, /id="addLogExercise"[^>]*>Add exercise/,
@@ -3664,6 +3907,90 @@ const timestampWorkoutSession = normalizeActiveWorkoutSession({
     startedAt: 1000,
     status: 'running'
 });
+const explicitlyConfirmedExercise = {
+    stepIndex: 1,
+    name: 'Goblet squat',
+    sets: '3',
+    reps: '8',
+    weight: '12.5',
+    weightUnit: 'kg',
+    notes: 'Controlled reps'
+};
+const savedExerciseResults = upsertActiveWorkoutExerciseResult([], explicitlyConfirmedExercise);
+assert.deepEqual(savedExerciseResults, [{
+    id: 'guided-step-1',
+    stepIndex: 1,
+    name: 'Goblet squat',
+    sets: 3,
+    reps: 8,
+    weight: 12.5,
+    weightUnit: 'kg',
+    notes: 'Controlled reps'
+}], 'Only an explicitly submitted exercise result is recorded, with actual entered details.');
+assert.deepEqual(normalizeActiveWorkoutExerciseResults([
+    explicitlyConfirmedExercise,
+    { stepIndex: 2, name: 'Unconfirmed instruction', sets: '', reps: '' },
+    { stepIndex: 1, name: 'Updated squat', sets: 4, reps: 6 },
+    { stepIndex: 3, name: '', sets: 2, reps: 8 }
+]), [{
+    id: 'guided-step-1',
+    stepIndex: 1,
+    name: 'Updated squat',
+    sets: 4,
+    reps: 6
+}], 'Invalid or incomplete entries are excluded and duplicate guided-step results resolve to the latest correction.');
+const updatedExerciseResults = upsertActiveWorkoutExerciseResult(savedExerciseResults, {
+    ...explicitlyConfirmedExercise,
+    name: 'Goblet squat corrected',
+    sets: 4
+});
+assert.equal(updatedExerciseResults.length, 1, 'Updating a result does not create a duplicate record for its guided step.');
+assert.equal(updatedExerciseResults[0].name, 'Goblet squat corrected');
+assert.equal(updatedExerciseResults[0].sets, 4);
+assert.deepEqual(upsertActiveWorkoutExerciseResult([], {
+    stepIndex: 0, name: 'Bodyweight squat', sets: '2', reps: '10', weight: '', weightUnit: 'kg', notes: ''
+}), [{
+    id: 'guided-step-0', stepIndex: 0, name: 'Bodyweight squat', sets: 2, reps: 10
+}], 'Weight and notes may be left blank for an explicitly confirmed exercise.');
+const sessionWithExerciseResults = normalizeActiveWorkoutSession({
+    sessionId: 'session-with-exercise-results',
+    workoutId: 'home-cardio',
+    plannedDuration: 20,
+    stepIndex: 1,
+    elapsedMs: 250,
+    startedAt: 1000,
+    status: 'running',
+    completionStatus: 'partial',
+    completedExercises: savedExerciseResults
+});
+const restoredSessionWithExerciseResults = normalizeActiveWorkoutSession(
+    JSON.parse(JSON.stringify(sessionWithExerciseResults))
+);
+assert.deepEqual(restoredSessionWithExerciseResults.completedExercises, savedExerciseResults,
+    'Explicit exercise results survive session serialization and refresh normalization.');
+assert.equal(restoredSessionWithExerciseResults.completionStatus, 'partial',
+    'Exercise result normalization preserves the Phase 2.1 completion classification.');
+const fullSessionWithExerciseResults = completeActiveWorkoutSession({
+    ...sessionWithExerciseResults,
+    completionStatus: undefined
+}, 15000, 'full');
+assert.equal(fullSessionWithExerciseResults.completionStatus, 'full',
+    'Full completion classification coexists with confirmed exercise results.');
+assert.deepEqual(fullSessionWithExerciseResults.completedExercises, savedExerciseResults,
+    'Completing a full workout retains its explicitly recorded exercises.');
+assert.equal(Object.prototype.hasOwnProperty.call(normalizeActiveWorkoutSession({
+    ...timestampWorkoutSession
+}), 'completedExercises'), false, 'Legacy active sessions without exercise results remain unchanged.');
+const completionFormExercises = normalizeWorkoutExercises(restoredSessionWithExerciseResults.completedExercises);
+assert.deepEqual(completionFormExercises, [{
+    id: 'guided-step-1',
+    name: 'Goblet squat',
+    sets: 3,
+    reps: 8,
+    weight: 12.5,
+    weightUnit: 'kg',
+    notes: 'Controlled reps'
+}], 'Confirmed session results transfer into the existing editable logs.exercises shape.');
 assert.equal(getActiveWorkoutElapsedMilliseconds(timestampWorkoutSession, 3500), 2750,
     'Timestamp tracking includes time across rest breaks and exercise transitions.');
 const pausedWorkoutSession = pauseActiveWorkoutSession(timestampWorkoutSession, 3500);
@@ -3690,6 +4017,25 @@ const completedWorkoutSession = completeActiveWorkoutSession(resumedWorkoutSessi
 assert.equal(completedWorkoutSession.status, 'completed');
 assert.equal(completedWorkoutSession.elapsedMs, 7750);
 assert.equal(completedWorkoutSession.startedAt, null);
+const fullCompletedWorkoutSession = completeActiveWorkoutSession(timestampWorkoutSession, 15000, 'full');
+assert.equal(fullCompletedWorkoutSession.completionStatus, 'full',
+    'Final-step completion retains the explicit full classification.');
+const partialCompletedWorkoutSession = completeActiveWorkoutSession(timestampWorkoutSession, 15000, 'partial');
+assert.equal(partialCompletedWorkoutSession.completionStatus, 'partial',
+    'Early completion retains the explicit partial classification.');
+assert.equal(getWorkoutCompletionStatusLabel('full'), 'Full Workout',
+    'The completion summary labels a full workout accurately.');
+assert.equal(getWorkoutCompletionStatusLabel('partial'), 'Partial Workout',
+    'The completion summary labels a partial workout accurately.');
+assert.equal(getWorkoutCompletionStatusLabel(undefined), 'Completion status unavailable',
+    'Legacy sessions without a completion classification use a neutral label.');
+assert.equal(getWorkoutCompletionStatusLabel(null), 'Completion status unavailable',
+    'Missing completion classifications never infer a full or partial workout.');
+assert.equal(normalizeActiveWorkoutSession(JSON.parse(JSON.stringify(partialCompletedWorkoutSession))).completionStatus,
+    'partial', 'A partial classification survives active-session serialization and normalization.');
+assert.equal(Object.prototype.hasOwnProperty.call(normalizeActiveWorkoutSession(
+    JSON.parse(JSON.stringify(timestampWorkoutSession))
+), 'completionStatus'), false, 'Legacy active sessions remain valid and unclassified.');
 assert.equal(normalizeActiveWorkoutSession({ ...timestampWorkoutSession, startedAt: null }), null,
     'Malformed running sessions are not restored.');
 const sessionBeforeCompletionRefresh = normalizeActiveWorkoutSession({
@@ -3707,10 +4053,12 @@ const refreshedSessionBeforeCompletion = normalizeActiveWorkoutSession(
     JSON.parse(JSON.stringify(sessionBeforeCompletionRefresh))
 );
 const persistedCompletedWorkoutSession = normalizeActiveWorkoutSession(JSON.parse(JSON.stringify(
-    completeActiveWorkoutSession(refreshedSessionBeforeCompletion, 179000)
+    completeActiveWorkoutSession(refreshedSessionBeforeCompletion, 179000, 'partial')
 )));
 assert.equal(persistedCompletedWorkoutSession.elapsedMs, 91000,
     'The completed session retains active elapsed milliseconds after a refresh before completion.');
+assert.equal(persistedCompletedWorkoutSession.completionStatus, 'partial',
+    'Refresh restoration retains the session completion classification.');
 assert.equal(getActiveWorkoutDurationMinutes(persistedCompletedWorkoutSession), 2,
     'The persisted completed session rounds 91 seconds to two whole minutes.');
 assert.equal(getWorkoutCompletionDurationMinutes(persistedCompletedWorkoutSession, 20), 2,
@@ -3757,13 +4105,30 @@ const completedDurationSave = commitWorkoutLogToState(completedDurationState, {
     date: '2026-10-28',
     workoutId: persistedCompletedWorkoutSession.workoutId,
     scheduledSessionId: null,
-    sessionId: persistedCompletedWorkoutSession.sessionId
+    sessionId: persistedCompletedWorkoutSession.sessionId,
+    completionStatus: persistedCompletedWorkoutSession.completionStatus,
+    exercises: completionFormExercises
 }, { persist: () => true });
 assert.equal(completedDurationSave.success, true);
 assert.equal(completedDurationState.logs[0].duration, 2,
     'The duration calculated from the persisted completed session is saved to workout history.');
+assert.equal(completedDurationState.logs[0].completionStatus, 'partial',
+    'The completion classification is retained in the saved workout log.');
+assert.deepEqual(completedDurationState.logs[0].exercises, completionFormExercises,
+    'Explicitly confirmed exercises enter the existing saved workout-log exercise array.');
+assert.equal(normalizeWorkoutLog({
+    id: 9202, name: 'Full workout', duration: 10, date: '2026-10-28', completionStatus: 'full'
+}).completionStatus, 'full', 'Full completion classification survives workout-log normalization.');
+assert.equal(Object.prototype.hasOwnProperty.call(normalizeWorkoutLog({
+    id: 9201, name: 'Legacy log', duration: 10, date: '2026-10-28'
+}), 'completionStatus'), false, 'Legacy workout logs remain valid and unclassified.');
 assert.equal(getStats(completedDurationState.logs, new Date(2026, 9, 29)).weekMinutes, 2,
     'Weekly statistics use the duration saved from the completed workout session.');
+const editedCompletionClassification = updateLogById(completedDurationState.logs, completedDurationSave.logId, {
+    name: 'Corrected partial workout'
+});
+assert.equal(editedCompletionClassification[0].completionStatus, 'partial',
+    'Editing the existing workout record preserves its completion classification.');
 const duplicateActiveSessionState = {
     logs: [{ id: 1, sessionId: 'timestamp-session-saved' }],
     trainingPlan: { version: 2, weekStarts: [], sessions: [] }
@@ -3799,6 +4164,17 @@ assert.equal(validateWorkoutLog({
     name: 'Timed workout', location: 'home', duration: getWorkoutDurationMinutes(102),
     feeling: 'Good', date: '2026-10-28'
 }).valid, true, 'A confirmed elapsed duration remains valid for workout logging.');
+assert.equal(validateWorkoutLog({
+    name: 'Partial workout', location: 'home', duration: 8, feeling: 'Good', date: '2026-10-28',
+    completionStatus: 'partial'
+}).valid, true, 'A partially completed workout remains valid for the existing log flow.');
+assert.equal(validateWorkoutLog({
+    name: 'Legacy workout', location: 'home', duration: 8, feeling: 'Good', date: '2026-10-28'
+}).valid, true, 'Legacy workout logs without a completion classification remain valid.');
+assert.equal(validateWorkoutLog({
+    name: 'Invalid classification', location: 'home', duration: 8, feeling: 'Good', date: '2026-10-28',
+    completionStatus: 'unknown'
+}).valid, false, 'Only the supported completion classifications are accepted.');
 const manageableSessions = [
     { date: '2026-10-25', planLevel: 'beginner', feeling: 'Okay' },
     { date: '2026-10-26', planLevel: 'beginner', feeling: 'Good' },
@@ -4809,6 +5185,50 @@ assert.equal(monthCalendar.activeDays, 3, 'Adjacent-month grid days are excluded
 assert.equal(monthCalendar.totalMinutes, 60, 'Monthly minutes include only current-month workouts.');
 assert.equal(monthCalendar.bestStreak, 2, 'The monthly best streak counts only current-month consecutive days.');
 assert.equal(monthCalendar.days.find(day => day.date === '2026-09-30').active, true);
+
+const habitCalendarAsOf = new Date(2026, 9, 28, 12);
+const emptyHabitCalendar = buildHabitCalendar([], habitCalendarAsOf);
+assert.equal(emptyHabitCalendar.activeDays, 0);
+assert.match(emptyHabitCalendar.summary, /No workouts logged this month yet/,
+    'An empty calendar does not imply that a habit is already building.');
+const oneDayHabitCalendar = buildHabitCalendar([
+    { name: 'First session', duration: 20, date: '2026-10-27' }
+], habitCalendarAsOf);
+assert.equal(oneDayHabitCalendar.activeDays, 1);
+assert.equal(oneDayHabitCalendar.days.find(day => day.date === '2026-10-27').logCount, 1);
+assert.equal(oneDayHabitCalendar.summary,
+    'Your habit is building. A few focused sessions can create real momentum.',
+    'The existing message remains for a user with one active workout day.');
+const multipleWorkoutsSameDayCalendar = buildHabitCalendar([
+    { id: 1, sessionId: 'habit-day-session-1', name: 'First workout', duration: 20, date: '2026-10-27' },
+    { id: 2, sessionId: 'habit-day-session-2', name: 'Second workout', duration: 25, date: '2026-10-27' }
+], habitCalendarAsOf);
+const multipleWorkoutsSameDay = multipleWorkoutsSameDayCalendar.days.find(day => day.date === '2026-10-27');
+assert.equal(multipleWorkoutsSameDayCalendar.activeDays, 1);
+assert.equal(multipleWorkoutsSameDay.logCount, 2,
+    'The accessible calendar retains the existing count of distinct workouts on a date.');
+assert.equal(multipleWorkoutsSameDay.minutes, 45,
+    'The accessible calendar retains the existing workout duration total for a date.');
+const multipleDaysHabitCalendar = buildHabitCalendar([
+    { name: 'Session one', duration: 20, date: '2026-10-20' },
+    { name: 'Session two', duration: 20, date: '2026-10-22' },
+    { name: 'Session three', duration: 20, date: '2026-10-24' },
+    { name: 'Session four', duration: 20, date: '2026-10-26' },
+    { name: 'Session five', duration: 20, date: '2026-10-28' }
+], habitCalendarAsOf);
+assert.equal(multipleDaysHabitCalendar.activeDays, 5);
+assert.equal(multipleDaysHabitCalendar.summary,
+    'A good rhythm is forming. Keep showing up with short sessions.',
+    'The existing message remains for users with multiple active workout days.');
+const archivedOnlyHabitCalendar = buildHabitCalendar([], habitCalendarAsOf, [{
+    identity: 'session:archived-habit-calendar',
+    date: '2026-10-27',
+    duration: 20
+}]);
+assert.equal(archivedOnlyHabitCalendar.activeDays, 1,
+    'Archived activity contributes to the calendar through its retained date and duration.');
+assert.equal(archivedOnlyHabitCalendar.summary, oneDayHabitCalendar.summary,
+    'Archived-only activity receives the same summary as equivalent current activity.');
 
 const achievements = buildAchievementStatus([
     { name: 'Stretch & reset', location: 'home', duration: 15, date: '2026-10-26' },

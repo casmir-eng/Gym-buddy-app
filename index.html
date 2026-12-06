@@ -49,7 +49,8 @@
 
     <main class="main-content">
       <header class="topbar">
-        <button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
+        <button class="mobile-menu" id="mobileMenu" type="button" aria-label="Open navigation"
+          aria-controls="sidebar" aria-expanded="false">☰</button>
         <div class="breadcrumb"><span>YOUR SPACE</span><b>/</b><strong id="pageCrumb">Overview</strong></div>
         <div class="topbar-right"><span class="today-chip"><span class="green-dot"></span> Your pace, your
             progress</span><button class="icon-button theme-toggle" id="themeToggle" type="button"
@@ -88,7 +89,8 @@
               </div>
             </div>
             <div class="dashboard-plan-actions">
-              <button class="primary-button" id="dashboardPlanLink" type="button" data-go="beginner">Explore your plan <span aria-hidden="true">↗</span></button>
+              <button class="primary-button" id="dashboardPlanLink" type="button" data-go="beginner" data-go-target="weeklyTrainingPlan">View your plan <span aria-hidden="true">↗</span></button>
+              <button class="secondary-button" id="dashboardTodayWorkout" type="button" hidden>Start today's workout <span aria-hidden="true">↗</span></button>
               <button class="quiet-link" data-open-setup="true" type="button">Adjust your plan <span>↗</span></button>
             </div>
           </div>
@@ -183,7 +185,7 @@
             </div>
           </div>
         </div>
-        <section class="level-plan panel" aria-live="polite">
+        <section class="level-plan panel" id="weeklyTrainingPlan" aria-live="polite">
           <div class="level-plan-header">
             <div>
               <p class="eyebrow">YOUR TRAINING TRACK</p>
@@ -261,38 +263,26 @@
           <h1>Progress looks <em>different on everyone.</em></h1>
           <p class="subheading">Track the habits you're building. You can update your log after each session.</p>
         </div>
+        <nav class="progress-jump-nav" aria-label="Progress page sections">
+          <span class="progress-jump-label">Jump to</span>
+          <ul>
+            <li><a href="#weeklySummary">Weekly snapshot</a></li>
+            <li><a href="#fitnessAssessmentHeading">Fitness assessment</a></li>
+            <li><a href="#progressOverview">Activity overview</a></li>
+            <li><a href="#achievementTracker">Achievement tracker</a></li>
+            <li><a href="#progressInsights">Progress insights</a></li>
+            <li><a href="#exerciseProgress">Exercise progress</a></li>
+            <li><a href="#habitCalendarPanel">Habit calendar</a></li>
+            <li><a href="#workoutLogHeading">Workout log</a></li>
+          </ul>
+        </nav>
         <div class="weekly-summary-card" id="weeklySummary" aria-live="polite"></div>
-        <section class="panel fitness-assessment-panel" aria-labelledby="fitnessAssessmentHeading">
-          <div class="panel-heading fitness-assessment-heading">
-            <div>
-              <p class="eyebrow">A PERSONAL SNAPSHOT</p>
-              <h2 id="fitnessAssessmentHeading">Fitness assessment</h2>
-            </div>
-            <div class="assessment-overall">
-              <strong id="assessmentOverallScore">Not assessed</strong>
-              <span id="assessmentLevelLabel">Complete a self-check</span>
-            </div>
-          </div>
-          <p class="assessment-safety-note">This optional, self-reported guide is not a medical or clinical fitness
-            test. No physical test is required; skip any topic you cannot comfortably assess.</p>
-          <div id="assessmentCategoryScores" class="assessment-category-scores"></div>
-          <div id="assessmentRecommendation" class="assessment-recommendation" hidden></div>
-          <div class="assessment-history-block">
-            <h3>Assessment history</h3>
-            <p id="assessmentHistoryNote">Your results and category changes will appear here after your first
-              assessment.</p>
-            <ol id="assessmentHistoryList" class="assessment-history-list"></ol>
-          </div>
-          <div class="assessment-panel-actions">
-            <button type="button" class="secondary-button" id="openFitnessAssessment">Start fitness assessment</button>
-            <span id="assessmentNextDue" class="assessment-next-due"></span>
-          </div>
-        </section>
-        <div class="progress-overview">
+        <section class="progress-overview" id="progressOverview" aria-labelledby="progressOverviewHeading">
+          <h2 class="visually-hidden" id="progressOverviewHeading">Activity overview</h2>
           <div class="progress-highlight">
             <div class="progress-highlight-top"><span class="pill pill-light">YOUR ACTIVITY</span><span
                 class="progress-emoji">↗</span></div>
-            <p class="eyebrow">TOTAL WORKOUTS</p><strong id="progressTotal">0</strong>
+            <h3 class="eyebrow">TOTAL WORKOUTS</h3><strong id="progressTotal">0</strong>
             <p>Every workout is a step forward.</p>
             <div class="progress-highlight-bottom"><span>Minutes moved</span><strong id="progressTime">0 min</strong>
             </div>
@@ -335,52 +325,78 @@
             <div class="goal-track"><span id="milestoneBar"></span></div>
             <p id="milestoneMessage">Start small and let the habit build naturally.</p>
           </div>
-        </div>
-        <div class="panel achievement-panel">
-          <div class="panel-heading">
+        </section>
+        <section class="panel fitness-assessment-panel" aria-labelledby="fitnessAssessmentHeading">
+          <div class="panel-heading fitness-assessment-heading">
             <div>
-              <p class="eyebrow">SMALL WINS</p>
-              <h3>Achievement tracker</h3>
+              <p class="eyebrow">A PERSONAL SNAPSHOT</p>
+              <h2 id="fitnessAssessmentHeading">Fitness assessment</h2>
             </div>
-            <span class="goal-icon">✦</span>
+            <div class="assessment-overall">
+              <strong id="assessmentOverallScore">Not assessed</strong>
+              <span id="assessmentLevelLabel">Complete a self-check</span>
+            </div>
           </div>
-          <div id="achievementGrid" class="achievement-grid"></div>
-        </div>
-        <div class="panel insight-panel">
+          <p class="assessment-safety-note">This optional, self-reported guide is not a medical or clinical fitness
+            test. No physical test is required; skip any topic you cannot comfortably assess.</p>
+          <div id="assessmentCategoryScores" class="assessment-category-scores"></div>
+          <div id="assessmentRecommendation" class="assessment-recommendation" hidden></div>
+          <div class="assessment-history-block">
+            <h3>Assessment history</h3>
+            <p id="assessmentHistoryNote">Your results and category changes will appear here after your first
+              assessment.</p>
+            <ol id="assessmentHistoryList" class="assessment-history-list"></ol>
+          </div>
+          <div class="assessment-panel-actions">
+            <button type="button" class="secondary-button" id="openFitnessAssessment">Start fitness assessment</button>
+            <span id="assessmentNextDue" class="assessment-next-due"></span>
+          </div>
+        </section>
+        <div class="panel insight-panel" id="progressInsights">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">PATTERNS IN YOUR JOURNEY</p>
-              <h3>Progress insights</h3>
+              <h2>Progress insights</h2>
             </div>
             <span class="goal-icon">✦</span>
           </div>
           <div id="insightGrid" class="insight-grid"></div>
         </div>
-        <div class="panel performance-panel">
+        <div class="panel performance-panel" id="exerciseProgress">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">STRENGTH OVER TIME</p>
-              <h3>Exercise progress</h3>
+              <p class="eyebrow">EXERCISE PROGRESS</p>
+              <h2>Exercise progress</h2>
             </div>
             <span class="goal-icon">↗</span>
           </div>
           <div id="performanceSnapshot" class="performance-snapshot"></div>
         </div>
-        <div class="panel habit-panel">
+        <div class="panel habit-panel" id="habitCalendarPanel">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">REMEMBER YOUR RHYTHM</p>
-              <h3>Habit calendar</h3>
+              <h2>Habit calendar</h2>
             </div>
             <span class="goal-icon">✦</span>
           </div>
           <p class="habit-summary" id="habitSummary">Your habit is building. Keep it light and consistent.</p>
-          <div id="habitCalendar" class="habit-calendar" aria-label="Workout habit calendar"></div>
+          <div id="habitCalendar" class="habit-calendar"></div>
+        </div>
+        <div class="panel achievement-panel" id="achievementTracker">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">SMALL WINS</p>
+              <h2>Achievement tracker</h2>
+            </div>
+            <span class="goal-icon">✦</span>
+          </div>
+          <div id="achievementGrid" class="achievement-grid"></div>
         </div>
         <div class="section-heading progress-section-heading">
           <div>
             <p class="eyebrow">KEEP A RECORD</p>
-            <h2>Workout log</h2>
+            <h2 id="workoutLogHeading">Workout log</h2>
           </div><button class="primary-button compact" id="openLog">+ Log a workout</button>
         </div>
         <div class="history-tools">
@@ -477,6 +493,40 @@
               <h2 id="guidedStepTitle"></h2>
               <p id="guidedStepDescription"></p>
               <small id="guidedStepTimerNote"></small>
+              <button type="button" class="secondary-button guided-exercise-toggle" id="guidedExerciseToggle"
+                aria-expanded="false" aria-controls="guidedExerciseForm">Record exercise results</button>
+              <p class="guided-exercise-recorded" id="guidedExerciseRecorded" role="status" hidden></p>
+              <form class="guided-exercise-form" id="guidedExerciseForm" hidden>
+                <label>Exercise name
+                  <input id="guidedExerciseName" type="text" maxlength="60" required autocomplete="off">
+                </label>
+                <div class="guided-exercise-measures">
+                  <label>Sets
+                    <input id="guidedExerciseSets" type="number" min="1" max="99" step="1" inputmode="numeric" required>
+                  </label>
+                  <label>Reps per set
+                    <input id="guidedExerciseReps" type="number" min="1" max="999" step="1" inputmode="numeric" required>
+                  </label>
+                </div>
+                <div class="guided-exercise-measures guided-exercise-load">
+                  <label>Weight (optional)
+                    <input id="guidedExerciseWeight" type="number" min="0" max="9999" step="0.5" inputmode="decimal">
+                  </label>
+                  <label>Unit
+                    <select id="guidedExerciseUnit">
+                      <option value="kg">kg</option>
+                      <option value="lb">lb</option>
+                    </select>
+                  </label>
+                </div>
+                <label>Exercise notes (optional)
+                  <textarea id="guidedExerciseNotes" rows="2" maxlength="1000"></textarea>
+                </label>
+                <div class="guided-exercise-actions">
+                  <button type="button" class="secondary-button" id="guidedExerciseCancel">Cancel</button>
+                  <button type="submit" class="primary-button">Mark completed</button>
+                </div>
+              </form>
             </div>
             <div class="timer-ring" id="timerRing"><svg viewBox="0 0 260 260" aria-hidden="true">
                 <circle class="timer-track" cx="130" cy="130" r="116"></circle>
@@ -500,6 +550,7 @@
                 class="secondary-button" id="timerReset">↺ Reset</button></div>
             <div class="guided-step-controls" id="guidedStepControls" hidden>
               <button type="button" class="secondary-button" id="guidedStepPrevious">Previous step</button>
+              <button type="button" class="secondary-button" id="guidedFinishEarly" disabled>Finish Early</button>
               <button type="button" class="primary-button" id="guidedStepNext">Next step</button>
             </div>
             <p class="timer-hint">Take a breath. You only need to focus on what's in front of you.</p>
@@ -718,24 +769,34 @@
       <p class="muted completion-duration-note" id="guidedDurationConfirmation" role="status" aria-live="polite"
         hidden></p>
       <form id="logForm" class="log-form">
-        <label class="log-name-field">Workout name<input id="logName" required
-            placeholder="e.g. Full body starter" /></label>
-        <div class="form-row log-duration-row"><label class="log-location-field">Location<select id="logLocation">
-              <option>At home</option>
-              <option>At the gym</option>
-            </select></label><label class="log-duration-field">Workout duration
-            <span class="duration-field-control"><input id="logDuration" type="number" min="1" max="300" value="20"
-                required /><span class="duration-unit" aria-hidden="true">MIN</span></span></label></div>
-        <label class="log-feeling-field">How did it feel?<select id="logFeeling">
-            <option>Good</option>
-            <option>Okay</option>
-            <option>Challenging</option>
-            <option>Relaxing</option>
-          </select></label><label class="log-date-field">Workout date<input id="logDate" type="date" required /></label>
+        <section class="completion-review-summary" aria-label="Workout summary">
+          <div class="completion-review-header" id="completionReviewHeader" hidden>
+            <h3 id="completionSummaryHeading">Workout summary</h3>
+            <p class="completion-status-badge" id="completionStatus" role="status" aria-live="polite"></p>
+          </div>
+          <label class="log-name-field">Workout name<input id="logName" required
+              placeholder="e.g. Full body starter" /></label>
+          <div class="form-row log-duration-row"><label class="log-location-field">Location<select id="logLocation">
+                <option>At home</option>
+                <option>At the gym</option>
+              </select></label><label class="log-duration-field">Workout duration
+              <span class="duration-field-control"><input id="logDuration" type="number" min="1" max="300" value="20"
+                  required /><span class="duration-unit" aria-hidden="true">MIN</span></span></label></div>
+          <label class="log-feeling-field">How did it feel?<select id="logFeeling">
+              <option>Good</option>
+              <option>Okay</option>
+              <option>Challenging</option>
+              <option>Relaxing</option>
+            </select></label><label class="log-date-field">Workout date<input id="logDate" type="date"
+              required /></label>
+        </section>
         <fieldset class="exercise-details-fieldset">
-          <legend>Optional exercise details</legend>
-          <p class="exercise-details-help">Add the movements you completed. Sets, reps, weight, and notes are recorded
-            separately for each exercise.</p>
+          <legend>Exercise Review</legend>
+          <p class="exercise-details-help">For each exercise you add, enter a name, sets, and reps. Weight and exercise
+            notes are optional.</p>
+          <p class="log-exercise-empty" id="logExerciseEmptyState" role="status" aria-live="polite">
+            No exercise results were recorded during this workout. You can still add exercises manually.
+          </p>
           <div id="logExerciseList" class="log-exercise-list" aria-live="polite"></div>
           <button type="button" class="secondary-button add-log-exercise" id="addLogExercise">Add exercise</button>
         </fieldset>

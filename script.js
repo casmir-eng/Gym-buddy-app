@@ -474,6 +474,56 @@ function getRestoredActiveWorkoutTimer(timer, now = Date.now()) {
   };
 }
 
+function normalizeActiveWorkoutExerciseResults(results) {
+  if (!Array.isArray(results)) return [];
+  const resultsByStep = new Map();
+
+  results.forEach((result) => {
+    if (!result || typeof result !== "object" || Array.isArray(result)) return;
+    const stepIndex = Number(result.stepIndex);
+    const name = typeof result.name === "string" ? result.name.trim().slice(0, 60) : "";
+    const sets = Number(result.sets);
+    const reps = Number(result.reps);
+    const weightRaw = result.weight === undefined || result.weight === null
+      ? ""
+      : String(result.weight).trim();
+    const weight = weightRaw ? Number(weightRaw) : NaN;
+    const notes = typeof result.notes === "string" ? result.notes.trim().slice(0, 1000) : "";
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex > 99
+      || !name
+      || !Number.isInteger(sets) || sets < 1 || sets > 99
+      || !Number.isInteger(reps) || reps < 1 || reps > 999
+      || (weightRaw && (!Number.isFinite(weight) || weight < 0 || weight > 9999
+        || !Number.isInteger(weight * 2)))
+      || (result.notes !== undefined && typeof result.notes !== "string")
+      || (result.weightUnit !== undefined && !["kg", "lb"].includes(result.weightUnit))) return;
+
+    const normalized = {
+      id: `guided-step-${stepIndex}`,
+      stepIndex,
+      name,
+      sets,
+      reps
+    };
+    if (weightRaw) {
+      normalized.weight = weight;
+      normalized.weightUnit = result.weightUnit === "lb" ? "lb" : "kg";
+    }
+    if (notes) normalized.notes = notes;
+    resultsByStep.set(stepIndex, normalized);
+  });
+
+  return [...resultsByStep.values()].sort((left, right) => left.stepIndex - right.stepIndex);
+}
+
+function upsertActiveWorkoutExerciseResult(results, result) {
+  const stepIndex = Number(result?.stepIndex);
+  return normalizeActiveWorkoutExerciseResults([
+    ...normalizeActiveWorkoutExerciseResults(results).filter((entry) => entry.stepIndex !== stepIndex),
+    result
+  ]);
+}
+
 function normalizeActiveWorkoutSession(session) {
   if (!session || typeof session !== "object" || Array.isArray(session)) return null;
   const sessionId = typeof session.sessionId === "string" ? session.sessionId.trim() : "";
@@ -503,7 +553,13 @@ function normalizeActiveWorkoutSession(session) {
     elapsedMs,
     startedAt: status === "running" ? startedAt : null,
     timer: normalizeActiveWorkoutTimer(session.timer),
-    status
+    status,
+    ...(["full", "partial"].includes(session.completionStatus)
+      ? { completionStatus: session.completionStatus }
+      : {}),
+    ...(Array.isArray(session.completedExercises)
+      ? { completedExercises: normalizeActiveWorkoutExerciseResults(session.completedExercises) }
+      : {})
   };
 }
 
@@ -555,15 +611,25 @@ function resumeActiveWorkoutSession(session, now = Date.now()) {
   return { ...normalized, startedAt: currentTime, status: "running" };
 }
 
-function completeActiveWorkoutSession(session, now = Date.now()) {
+function completeActiveWorkoutSession(session, now = Date.now(), completionStatus = null) {
   const normalized = normalizeActiveWorkoutSession(session);
   if (!normalized || normalized.status === "completed") return normalized;
+  const resolvedCompletionStatus = ["full", "partial"].includes(completionStatus)
+    ? completionStatus
+    : normalized.completionStatus;
   return {
     ...normalized,
     elapsedMs: getActiveWorkoutElapsedMilliseconds(normalized, now),
     startedAt: null,
-    status: "completed"
+    status: "completed",
+    ...(resolvedCompletionStatus ? { completionStatus: resolvedCompletionStatus } : {})
   };
+}
+
+function getWorkoutCompletionStatusLabel(completionStatus) {
+  if (completionStatus === "full") return "Full Workout";
+  if (completionStatus === "partial") return "Partial Workout";
+  return "Completion status unavailable";
 }
 
 function formatWorkoutElapsedTime(elapsedSeconds) {
@@ -1770,6 +1836,10 @@ function validateWorkoutLog(log) {
   if (!["Good", "Okay", "Challenging", "Relaxing"].includes(log?.feeling)) {
     return { valid: false, error: "Choose a listed response for how the workout felt." };
   }
+  if (log?.completionStatus !== undefined && log.completionStatus !== null
+    && !["full", "partial"].includes(log.completionStatus)) {
+    return { valid: false, error: "Choose a valid workout completion status." };
+  }
   if (movement.length > 60) return { valid: false, error: "Movement names can be up to 60 characters." };
   if (legacyExerciseDetails && (!movement || !Number.isInteger(sets) || sets < 1 || sets > 99
     || !Number.isInteger(reps) || reps < 1 || reps > 999)) {
@@ -1923,6 +1993,7 @@ let timerPurpose = "focus";
 let editingLogId = null;
 let logWorkoutId = null;
 let logSessionId = null;
+let logCompletionStatus = null;
 let completionDurationSessionId = null;
 let selectedScheduledSessionId = null;
 let logScheduledSessionId = null;
@@ -4253,11 +4324,13 @@ function buildHabitCalendar(logs = [], asOf = new Date(), archivedActivity = [])
   const currentMonthDays = days.filter((day) => day.isCurrentMonth);
   const activeDays = currentMonthDays.filter((day) => day.active).length;
   const totalMinutes = currentMonthDays.reduce((sum, day) => sum + day.minutes, 0);
-  const summary = activeDays >= 12
-    ? "Strong habit rhythm this month — your consistency is building nicely."
-    : activeDays >= 5
-      ? "A good rhythm is forming. Keep showing up with short sessions."
-      : "Your habit is building. A few focused sessions can create real momentum.";
+  const summary = activeDays === 0
+    ? "No workouts logged this month yet. One short session is a great place to start."
+    : activeDays >= 12
+      ? "Strong habit rhythm this month — your consistency is building nicely."
+      : activeDays >= 5
+        ? "A good rhythm is forming. Keep showing up with short sessions."
+        : "Your habit is building. A few focused sessions can create real momentum.";
 
   return {
     days,
@@ -4580,7 +4653,7 @@ function buildExerciseWeightCharts(history = [], movement = "Exercise") {
       unit,
       sessionCount,
       markup: `<div class="exercise-weight-chart">
-        <h5>Recorded weight · ${unit}</h5>
+        <h4>Recorded weight · ${unit}</h4>
         <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHTML(chartLabel)}">
           ${gridMarkup}
           <line class="exercise-weight-axis" x1="${left}" y1="${bottom}" x2="${right}" y2="${bottom}"></line>
@@ -4728,12 +4801,15 @@ if (typeof module !== "undefined" && module.exports) {
     getWorkoutCompletionDurationMinutes,
     normalizeActiveWorkoutTimer,
     getRestoredActiveWorkoutTimer,
+    normalizeActiveWorkoutExerciseResults,
+    upsertActiveWorkoutExerciseResult,
     normalizeActiveWorkoutSession,
     getActiveWorkoutElapsedMilliseconds,
     formatActiveWorkoutDurationClock,
     pauseActiveWorkoutSession,
     resumeActiveWorkoutSession,
     completeActiveWorkoutSession,
+    getWorkoutCompletionStatusLabel,
     formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds,
     getTimerRemainingSeconds,
@@ -4885,7 +4961,29 @@ if (typeof document !== "undefined") {
     appData.navigationLayout = normalizedLayout;
     $(".app-shell").classList.toggle("nav-layout-top", normalizedLayout === "top");
     $("#navigationLayout").value = normalizedLayout;
+    setMobileNavigationOpen(false, false);
     keepActiveNavigationVisible();
+  }
+  function setMobileNavigationOpen(open, restoreFocus = true) {
+    const sidebar = $("#sidebar");
+    const menuButton = $("#mobileMenu");
+    const isMobileDrawer = window.innerWidth <= 800 && !$(".app-shell").classList.contains("nav-layout-top");
+    const shouldOpen = Boolean(open && isMobileDrawer);
+    const focusInsideSidebar = sidebar.contains(document.activeElement);
+
+    sidebar.classList.toggle("open", shouldOpen);
+    menuButton.setAttribute("aria-expanded", String(shouldOpen));
+    menuButton.setAttribute("aria-label", shouldOpen ? "Close navigation" : "Open navigation");
+
+    if (shouldOpen) {
+      sidebar.inert = false;
+      sidebar.setAttribute("aria-hidden", "false");
+      sidebar.querySelector(".nav-link")?.focus();
+    } else {
+      if (restoreFocus && isMobileDrawer && focusInsideSidebar) menuButton.focus();
+      sidebar.inert = isMobileDrawer;
+      sidebar.setAttribute("aria-hidden", String(isMobileDrawer));
+    }
   }
   function toggleTheme() {
     const previousTheme = normalizeTheme(appData.theme);
@@ -4899,7 +4997,33 @@ if (typeof document !== "undefined") {
     applyTheme(nextTheme);
   }
   function showToast(message) { const toast = $("#toast"); toast.textContent = message; toast.classList.add("show"); clearTimeout(showToast.timeout); showToast.timeout = setTimeout(() => toast.classList.remove("show"), 2500); }
-  function goTo(page) { const valid = ["dashboard", "beginner", "workouts", "tutorials", "progress", "timer", "coach"]; if (!valid.includes(page)) page = "dashboard"; $$(".page").forEach(p => p.classList.toggle("active", p.id === `page-${page}`)); $$(".nav-link").forEach(a => a.classList.toggle("active", a.dataset.page === page)); keepActiveNavigationVisible(); const beginnerLabel = getTrainingLevelLabel(appData.planLevel || appData.trainingLevel || "beginner"); $("#pageCrumb").textContent = ({ dashboard: "Overview", beginner: `${beginnerLabel} plan`, workouts: "Workouts", tutorials: "Exercise tutorials", progress: "My progress", timer: "Workout timer", coach: "AI gym buddy" })[page]; $("#sidebar").classList.remove("open"); if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function goTo(page, targetId = "") {
+    const valid = ["dashboard", "beginner", "workouts", "tutorials", "progress", "timer", "coach"];
+    if (!valid.includes(page)) page = "dashboard";
+    $$(".page").forEach(p => p.classList.toggle("active", p.id === `page-${page}`));
+    $$(".nav-link").forEach(a => a.classList.toggle("active", a.dataset.page === page));
+    keepActiveNavigationVisible();
+    const beginnerLabel = getTrainingLevelLabel(appData.planLevel || appData.trainingLevel || "beginner");
+    $("#pageCrumb").textContent = ({
+      dashboard: "Overview",
+      beginner: `${beginnerLabel} plan`,
+      workouts: "Workouts",
+      tutorials: "Exercise tutorials",
+      progress: "My progress",
+      timer: "Workout timer",
+      coach: "AI gym buddy"
+    })[page];
+    if ($("#sidebar").classList.contains("open")) setMobileNavigationOpen(false);
+    if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
+
+    const scrollToDestination = () => {
+      const target = page === "beginner" && targetId ? document.getElementById(targetId) : null;
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      else window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    if (page === "beginner" && targetId) requestAnimationFrame(scrollToDestination);
+    else scrollToDestination();
+  }
   let setupWizardStep = 0;
 
   function renderSessionLengthChoices(level, preferredValue = "") {
@@ -5021,10 +5145,20 @@ if (typeof document !== "undefined") {
   }
   $$(`[data-page]`).forEach(a => a.addEventListener("click", e => { e.preventDefault(); goTo(a.dataset.page) }));
   $$(`[data-go]`).forEach(b => b.addEventListener("click", () => {
-    if (b.dataset.go && !b.dataset.startWorkout) goTo(b.dataset.go);
+    if (b.dataset.go && !b.dataset.startWorkout) goTo(b.dataset.go, b.dataset.goTarget);
   }));
   $$(`[data-open-setup]`).forEach(b => b.addEventListener("click", () => openSetupModal(!appData.setupComplete)));
-  $("#mobileMenu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+  $("#mobileMenu").addEventListener("click", () => {
+    setMobileNavigationOpen(!$("#sidebar").classList.contains("open"));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && window.innerWidth <= 800
+      && !$(".app-shell").classList.contains("nav-layout-top")
+      && $("#sidebar").classList.contains("open")) {
+      event.preventDefault();
+      setMobileNavigationOpen(false);
+    }
+  });
   $("#sidebar .side-nav").addEventListener("wheel", event => {
     if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     const navigation = event.currentTarget;
@@ -5034,14 +5168,22 @@ if (typeof document !== "undefined") {
     event.preventDefault();
     navigation.scrollTo({ left: nextScrollLeft, behavior: "smooth" });
   }, { passive: false });
-  window.addEventListener("resize", keepActiveNavigationVisible);
+  window.addEventListener("resize", () => {
+    keepActiveNavigationVisible();
+    setMobileNavigationOpen(false);
+  });
   $("#themeToggle").addEventListener("click", toggleTheme);
   $("#navigationLayout").addEventListener("change", () => {
     const previousLayout = appData.navigationLayout || "sidebar";
     applyNavigationLayout($("#navigationLayout").value);
     if (!saveData()) applyNavigationLayout(previousLayout);
   });
-  document.addEventListener("click", e => { if (window.innerWidth <= 800 && $("#sidebar").classList.contains("open") && !$("#sidebar").contains(e.target) && !$("#mobileMenu").contains(e.target)) $("#sidebar").classList.remove("open") });
+  document.addEventListener("click", e => {
+    if (window.innerWidth <= 800 && $("#sidebar").classList.contains("open")
+      && !$("#sidebar").contains(e.target) && !$("#mobileMenu").contains(e.target)) {
+      setMobileNavigationOpen(false);
+    }
+  });
   $("#helpButton").addEventListener("click", () => showToast("Tip: choose a short workout, move at your own pace, and log it when you're done."));
   $$(".setup-choice").forEach((button) => {
     button.addEventListener("click", () => {
@@ -5284,18 +5426,16 @@ if (typeof document !== "undefined") {
     return true;
   }
 
-  function finishActiveWorkoutSession(workout = selectedWorkout) {
-    if (!workout) return;
+  function finishActiveWorkoutSession(workout = selectedWorkout, completionStatus = "full") {
     const activeSession = appData.activeWorkoutSession;
+    if (!workout || activeSession?.status !== "running") return;
     const elapsedSeconds = activeSession
       ? Math.floor(getActiveWorkoutElapsedMilliseconds(activeSession) / 1000)
       : 0;
     stopTimer();
-    if (activeSession?.status === "running") {
-      const completedSession = completeActiveWorkoutSession(activeSession);
-      if (!persistActiveWorkoutSession(completedSession)) {
-        appData.activeWorkoutSession = completedSession;
-      }
+    const completedSession = completeActiveWorkoutSession(activeSession, Date.now(), completionStatus);
+    if (!persistActiveWorkoutSession(completedSession)) {
+      appData.activeWorkoutSession = completedSession;
     }
     guidedWorkoutActive = false;
     restResumeMilliseconds = null;
@@ -5372,7 +5512,39 @@ if (typeof document !== "undefined") {
     $("#guidedStepTimerNote").textContent = `Suggested timer: ${timerFormat(seconds)}. Move on whenever you finish this step.`;
     $("#guidedStepPrevious").disabled = guidedWorkoutStepIndex === 0;
     $("#guidedStepNext").textContent = guidedWorkoutStepIndex === selectedWorkout.moves.length - 1 ? "Finish workout" : "Next step";
+    renderGuidedWorkoutExerciseResult();
     setTimer(seconds, "guided-step");
+  }
+
+  function setGuidedExerciseFormOpen(open) {
+    const form = $("#guidedExerciseForm");
+    const toggle = $("#guidedExerciseToggle");
+    form.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = getGuidedWorkoutExerciseResult()
+      ? "Edit completed exercise"
+      : "Record exercise results";
+  }
+
+  function getGuidedWorkoutExerciseResult(stepIndex = guidedWorkoutStepIndex) {
+    return appData.activeWorkoutSession?.completedExercises
+      ?.find((result) => result.stepIndex === stepIndex) || null;
+  }
+
+  function renderGuidedWorkoutExerciseResult() {
+    const result = getGuidedWorkoutExerciseResult();
+    $("#guidedExerciseName").value = result?.name || "";
+    $("#guidedExerciseSets").value = result ? String(result.sets) : "";
+    $("#guidedExerciseReps").value = result ? String(result.reps) : "";
+    $("#guidedExerciseWeight").value = result?.weight === undefined ? "" : String(result.weight);
+    $("#guidedExerciseUnit").value = result?.weightUnit === "lb" ? "lb" : "kg";
+    $("#guidedExerciseNotes").value = result?.notes || "";
+    const recorded = $("#guidedExerciseRecorded");
+    recorded.hidden = !result;
+    recorded.textContent = result
+      ? `Completed exercise recorded: ${result.name} · ${result.sets} sets × ${result.reps} reps.`
+      : "";
+    setGuidedExerciseFormOpen(false);
   }
 
   function moveGuidedWorkoutStep(direction) {
@@ -5384,7 +5556,7 @@ if (typeof document !== "undefined") {
     const nextIndex = guidedWorkoutStepIndex + direction;
     if (nextIndex < 0) return;
     if (nextIndex >= selectedWorkout.moves.length) {
-      finishActiveWorkoutSession(selectedWorkout);
+      finishActiveWorkoutSession(selectedWorkout, "full");
       return;
     }
     guidedWorkoutStepIndex = nextIndex;
@@ -5400,6 +5572,43 @@ if (typeof document !== "undefined") {
 
   $("#guidedStepPrevious").addEventListener("click", () => moveGuidedWorkoutStep(-1));
   $("#guidedStepNext").addEventListener("click", () => moveGuidedWorkoutStep(1));
+  $("#guidedFinishEarly").addEventListener("click", () => {
+    if (!guidedWorkoutActive || appData.activeWorkoutSession?.status !== "running") return;
+    if (!window.confirm("Finish this workout early? It will be saved as partially completed.")) return;
+    finishActiveWorkoutSession(selectedWorkout, "partial");
+  });
+  $("#guidedExerciseToggle").addEventListener("click", () => {
+    const activeStatus = appData.activeWorkoutSession?.status;
+    if (!guidedWorkoutActive || !["running", "paused"].includes(activeStatus)) return;
+    setGuidedExerciseFormOpen($("#guidedExerciseForm").hidden);
+  });
+  $("#guidedExerciseCancel").addEventListener("click", () => renderGuidedWorkoutExerciseResult());
+  $("#guidedExerciseForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const activeSession = appData.activeWorkoutSession;
+    if (!guidedWorkoutActive || !activeSession || !["running", "paused"].includes(activeSession.status)) return;
+    const weight = $("#guidedExerciseWeight").value.trim();
+    const result = {
+      stepIndex: guidedWorkoutStepIndex,
+      name: $("#guidedExerciseName").value.trim(),
+      sets: $("#guidedExerciseSets").value,
+      reps: $("#guidedExerciseReps").value,
+      weight,
+      weightUnit: $("#guidedExerciseUnit").value,
+      notes: $("#guidedExerciseNotes").value.trim()
+    };
+    const completedExercises = upsertActiveWorkoutExerciseResult(
+      activeSession.completedExercises || [],
+      result
+    );
+    if (!persistActiveWorkoutSession({ ...activeSession, completedExercises })) {
+      showToast("The exercise result could not be saved. Your active session was not changed.");
+      return;
+    }
+    renderGuidedWorkoutExerciseResult();
+    updateWorkoutTimerControl();
+    showToast("Completed exercise saved.");
+  });
 
   function getWorkoutGuide(workout) {
     const id = workout.id || "";
@@ -5789,6 +5998,22 @@ if (typeof document !== "undefined") {
   }
 
   function showBeginnerPlanReady({ notify = true, render = true } = {}) {
+    const dashboardPlanLink = $("#dashboardPlanLink");
+    const dashboardTodayWorkout = $("#dashboardTodayWorkout");
+    const setDashboardWorkoutAction = (workout, scheduledSessionId = "") => {
+      if (!dashboardTodayWorkout) return;
+      const hasScheduledWorkout = Boolean(workout && scheduledSessionId);
+      dashboardTodayWorkout.hidden = !hasScheduledWorkout;
+      if (!hasScheduledWorkout) {
+        delete dashboardTodayWorkout.dataset.startWorkout;
+        delete dashboardTodayWorkout.dataset.scheduledSessionId;
+        return;
+      }
+      dashboardTodayWorkout.dataset.startWorkout = workout.id;
+      dashboardTodayWorkout.dataset.scheduledSessionId = scheduledSessionId;
+    };
+    if (dashboardPlanLink) dashboardPlanLink.innerHTML = "View your plan <span aria-hidden=\"true\">↗</span>";
+
     const planLevel = normalizeTrainingLevel(appData.planLevel || appData.trainingLevel || "beginner");
     const selectedFocus = appData.planFocus || appData.goal || "balanced";
     const workoutSelection = getDashboardWorkoutSelection(appData.trainingPlan, {
@@ -5802,18 +6027,12 @@ if (typeof document !== "undefined") {
       const nextWorkoutSummary = dailyDisplay.nextWorkoutSession && dailyDisplay.nextWorkout
         ? ` Next workout: ${dailyDisplay.nextWorkout.title} on ${formatDate(dailyDisplay.nextWorkoutSession.date)}.`
         : "";
-      const planLink = $("#dashboardPlanLink");
-
       $("#heroTitle").textContent = isRestDay ? "Today is a rest day" : "Today's workout is complete";
       $("#heroText").textContent = isRestDay
         ? `Rest and recover.${nextWorkoutSummary}`
         : `You completed ${dailyDisplay.workout?.title || "today's scheduled workout"}.${nextWorkoutSummary}`;
       $("#heroEquipment").textContent = isRestDay ? "Rest and recover" : "Completed today";
-      if (planLink) {
-        planLink.innerHTML = "View your plan <span aria-hidden=\"true\">↗</span>";
-        delete planLink.dataset.startWorkout;
-        delete planLink.dataset.scheduledSessionId;
-      }
+      setDashboardWorkoutAction(null);
 
       if (render) {
         renderDailyPlan();
@@ -5828,23 +6047,14 @@ if (typeof document !== "undefined") {
       ] || "Balanced";
       const todayPlan = getDailyTrainingPlanDisplay(appData.trainingPlan);
       const scheduledWorkout = todayPlan.type === "workout" ? todayPlan.workout : null;
-      const planLink = $("#dashboardPlanLink");
       if (scheduledWorkout) {
         $("#heroTitle").textContent = "Today's workout is set.";
         $("#heroText").textContent = `${scheduledWorkout.title} is in your plan today. No verified ${focusLabel.toLowerCase()} match fits your current setup. Choose another focus below or view today's workout.`;
-        if (planLink) {
-          planLink.innerHTML = "View today's workout <span aria-hidden=\"true\">↗</span>";
-          planLink.dataset.startWorkout = scheduledWorkout.id;
-          planLink.dataset.scheduledSessionId = todayPlan.session.id;
-        }
+        setDashboardWorkoutAction(scheduledWorkout, todayPlan.session.id);
       } else {
         $("#heroTitle").textContent = `No ${focusLabel.toLowerCase()} workout match right now.`;
         $("#heroText").textContent = getDailyWorkoutNoMatchMessage(selectedFocus, "below");
-        if (planLink) {
-          planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
-          delete planLink.dataset.startWorkout;
-          delete planLink.dataset.scheduledSessionId;
-        }
+        setDashboardWorkoutAction(null);
       }
       $("#heroEquipment").textContent = appData.mode === "home" ? "⌂ At home" : "▦ At the gym";
       if (render) {
@@ -5857,18 +6067,7 @@ if (typeof document !== "undefined") {
     const levelMeta = getLevelPlanMeta(planLevel);
     const prefix = `Your ${levelMeta.label.toLowerCase()} plan is ready.`;
 
-    const planLink = $("#dashboardPlanLink");
-    if (planLink) {
-      if (workoutSelection.scheduledSessionId) {
-        planLink.innerHTML = "View today's workout <span aria-hidden=\"true\">↗</span>";
-        planLink.dataset.startWorkout = recommended.id;
-        planLink.dataset.scheduledSessionId = workoutSelection.scheduledSessionId;
-      } else {
-        planLink.innerHTML = "Explore your plan <span aria-hidden=\"true\">↗</span>";
-        delete planLink.dataset.startWorkout;
-        delete planLink.dataset.scheduledSessionId;
-      }
-    }
+    setDashboardWorkoutAction(recommended, workoutSelection.scheduledSessionId);
     $("#heroTitle").innerHTML = `${prefix}<br/><span style="font-size:0.75em;display:block;margin-top:6px;">${recommended.title}</span>`;
     $("#heroText").textContent = workoutSelection.scheduledSessionId
       ? `${recommended.description} Scheduled for today: ${recommended.duration}-minute ${goalLabel} workout.`
@@ -6347,7 +6546,7 @@ if (typeof document !== "undefined") {
     const historyMarkup = selected
       ? `<section class="exercise-progress-details" id="selectedExerciseDetails" aria-live="polite">
           <div class="exercise-progress-details-heading">
-            <div><h4>${escapeHTML(selected.movement)}</h4><p>${selected.recordCount} distinct workout ${selected.recordCount === 1 ? "session" : "sessions"}</p></div>
+            <div><h3>${escapeHTML(selected.movement)}</h3><p>${selected.recordCount} distinct workout ${selected.recordCount === 1 ? "session" : "sessions"}</p></div>
           </div>
           <ol class="exercise-progress-history">
             ${selected.history.map((entry, index) => {
@@ -6509,7 +6708,7 @@ if (typeof document !== "undefined") {
         <div class="weekly-summary-header">
           <div>
             <p class="eyebrow">WEEKLY SNAPSHOT</p>
-            <h3>${escapeHTML(weekly.headline)}</h3>
+            <h2>${escapeHTML(weekly.headline)}</h2>
           </div>
           <span class="summary-badge">${escapeHTML(weekly.focus)}</span>
         </div>
@@ -6577,18 +6776,55 @@ if (typeof document !== "undefined") {
     }
     if (habitCalendar) {
       const calendar = buildHabitCalendar(appData.logs, new Date(), appData.archivedActivity);
-      const weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+      const monthLabel = new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      const weekdayLabels = [
+        { short: "Mon", full: "Monday" },
+        { short: "Tue", full: "Tuesday" },
+        { short: "Wed", full: "Wednesday" },
+        { short: "Thu", full: "Thursday" },
+        { short: "Fri", full: "Friday" },
+        { short: "Sat", full: "Saturday" },
+        { short: "Sun", full: "Sunday" }
+      ];
+      const calendarWeeks = [];
+      for (let index = 0; index < calendar.days.length; index += 7) {
+        calendarWeeks.push(calendar.days.slice(index, index + 7));
+      }
       habitCalendar.innerHTML = `
-        <div class="habit-weekdays">
-          ${weekdayLabels.map((label) => `<span>${label}</span>`).join("")}
-        </div>
-        <div class="habit-month-grid">
-          ${calendar.days.map((day) => `
-            <div class="habit-cell ${day.active ? "active" : ""} ${day.isCurrentMonth ? "current-month" : "other-month"}" title="${day.longLabel}: ${day.active ? `${day.logCount} workout${day.logCount === 1 ? "" : "s"}` : "No workout"}">
-              <span>${day.dayNumber}</span>
-            </div>
-          `).join("")}
-        </div>
+        <table class="habit-calendar-table">
+          <caption class="habit-calendar-sr-only">Workout activity for ${escapeHTML(monthLabel)}</caption>
+          <thead>
+            <tr class="habit-weekdays">
+              ${weekdayLabels.map(({ short, full }) => `<th scope="col" aria-label="${full}">${short}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody class="habit-month-grid">
+            ${calendarWeeks.map((week) => `
+              <tr>
+                ${week.map((day) => {
+                  const dateLabel = new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, {
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric"
+                  });
+                  const activityLabel = day.active
+                    ? `${day.logCount} workout${day.logCount === 1 ? "" : "s"}`
+                    : "No workout";
+                  const monthContext = day.isCurrentMonth ? "" : ", outside the displayed month";
+                  return `
+                    <td>
+                      <div class="habit-cell ${day.active ? "active" : ""} ${day.isCurrentMonth ? "current-month" : "other-month"}" title="${escapeHTML(`${day.longLabel}: ${activityLabel}`)}">
+                        <span aria-hidden="true">${day.dayNumber}</span>
+                        <span class="habit-calendar-sr-only">${escapeHTML(`${dateLabel}: ${activityLabel}${monthContext}`)}</span>
+                      </div>
+                    </td>
+                  `;
+                }).join("")}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
       `;
     }
     if (achievementGrid) {
@@ -6640,32 +6876,32 @@ if (typeof document !== "undefined") {
     row.className = "log-exercise-entry";
     row.innerHTML = `
       <div class="log-exercise-entry-heading">
-        <strong>Exercise</strong>
+        <strong data-log-exercise-heading>Exercise</strong>
         <button type="button" class="log-exercise-remove" data-remove-log-exercise aria-label="Remove exercise">Remove</button>
       </div>
-      <label>Exercise name
+      <label>Exercise name <span class="log-exercise-field-meta">Required</span>
         <input type="text" data-log-exercise-name maxlength="60" placeholder="e.g. Goblet squat" autocomplete="off">
       </label>
       <div class="form-row log-exercise-measures">
-        <label>Sets
+        <label>Sets <span class="log-exercise-field-meta">Required</span>
           <input type="number" data-log-exercise-sets min="1" max="99" step="1" inputmode="numeric" placeholder="e.g. 3">
         </label>
-        <label>Reps per set
+        <label>Reps per set <span class="log-exercise-field-meta">Required</span>
           <input type="number" data-log-exercise-reps min="1" max="999" step="1" inputmode="numeric" placeholder="e.g. 8">
         </label>
       </div>
       <div class="form-row log-exercise-load">
-        <label>Weight (optional)
+        <label>Weight <span class="log-exercise-field-meta">Optional</span>
           <input type="number" data-log-exercise-weight min="0" max="9999" step="0.5" inputmode="decimal" placeholder="Optional">
         </label>
-        <label>Unit
+        <label>Unit <span class="log-exercise-field-meta">Optional</span>
           <select data-log-exercise-unit>
             <option value="kg">kg</option>
             <option value="lb">lb</option>
           </select>
         </label>
       </div>
-      <label>Exercise notes (optional)
+      <label>Exercise notes <span class="log-exercise-field-meta">Optional</span>
         <textarea data-log-exercise-notes rows="2" maxlength="1000" placeholder="Optional notes for this movement"></textarea>
       </label>
     `;
@@ -6681,12 +6917,28 @@ if (typeof document !== "undefined") {
     return row;
   }
 
+  function updateLogExerciseRowLabels() {
+    $$("#logExerciseList .log-exercise-entry").forEach((row, index) => {
+      const exerciseLabel = `Exercise ${index + 1}`;
+      row.querySelector("[data-log-exercise-heading]").textContent = exerciseLabel;
+      row.querySelector("[data-remove-log-exercise]").setAttribute("aria-label", `Remove ${exerciseLabel}`);
+    });
+  }
+
   function renderLogExerciseRows(exercises = []) {
     const list = $("#logExerciseList");
+    const recordedExercises = Array.isArray(exercises)
+      ? exercises.filter((exercise) => exercise
+        && typeof exercise === "object"
+        && !Array.isArray(exercise)
+        && hasWorkoutExerciseContent(exercise))
+      : [];
     list.replaceChildren();
-    (exercises.length ? exercises : [{}]).forEach((exercise) => {
+    recordedExercises.forEach((exercise) => {
       list.append(createLogExerciseRow(exercise));
     });
+    updateLogExerciseRowLabels();
+    $("#logExerciseEmptyState").hidden = recordedExercises.length > 0;
   }
 
   function collectLogExerciseValues() {
@@ -6754,7 +7006,15 @@ if (typeof document !== "undefined") {
       || (isWorkoutTemplate && activeSession?.workoutId === w.id
         ? activeSession.sessionId
         : isWorkoutTemplate || !log ? createWorkoutSessionId() : null);
+    logCompletionStatus = isWorkoutTemplate
+      ? activeSession?.workoutId === w.id ? activeSession.completionStatus || null : null
+      : log?.completionStatus || null;
     logScheduledSessionId = linkedScheduledSessionId;
+    const completionStatus = $("#completionStatus");
+    completionStatus.textContent = getWorkoutCompletionStatusLabel(logCompletionStatus);
+    completionStatus.classList.toggle("is-partial", logCompletionStatus === "partial");
+    completionStatus.classList.toggle("is-unavailable", !["full", "partial"].includes(logCompletionStatus));
+    $("#completionReviewHeader").hidden = !hasGuidedDuration;
 
     if (isWorkoutTemplate) {
       editingLogId = null;
@@ -6800,7 +7060,14 @@ if (typeof document !== "undefined") {
     const existingExercises = log && Array.isArray(log.exercises)
       ? normalizeWorkoutExercises(log.exercises)
       : [];
-    renderLogExerciseRows(existingExercises.length ? existingExercises : getWorkoutLogExercises(log));
+    const confirmedExercises = completedSessionMatches
+      ? normalizeWorkoutExercises(activeSession.completedExercises || [])
+      : [];
+    renderLogExerciseRows(existingExercises.length
+      ? existingExercises
+      : confirmedExercises.length
+        ? confirmedExercises
+        : getWorkoutLogExercises(log));
     $("#logNotes").value = typeof log?.notes === "string" ? log.notes : "";
     setLogValidationMessage();
 
@@ -6924,6 +7191,7 @@ if (typeof document !== "undefined") {
     logPlanLevel = null;
     logWorkoutId = null;
     logSessionId = null;
+    logCompletionStatus = null;
     logScheduledSessionId = null;
     selectedScheduledSessionId = null;
     $("#guidedDurationConfirmation").hidden = true;
@@ -7156,9 +7424,12 @@ if (typeof document !== "undefined") {
   $("#emptyLogButton").addEventListener("click", () => openLogModal());
   $("#closeModal").addEventListener("click", closeLogModal);
   $("#addLogExercise").addEventListener("click", () => {
-    $("#logExerciseList").append(createLogExerciseRow());
+    const list = $("#logExerciseList");
+    list.append(createLogExerciseRow());
+    updateLogExerciseRowLabels();
+    $("#logExerciseEmptyState").hidden = true;
     setLogValidationMessage();
-    $("#logExerciseList .log-exercise-entry:last-child [data-log-exercise-name]").focus();
+    list.querySelector(".log-exercise-entry:last-child [data-log-exercise-name]").focus();
   });
   $("#logExerciseList").addEventListener("click", (event) => {
     const removeButton = event.target.closest("[data-remove-log-exercise]");
@@ -7168,6 +7439,8 @@ if (typeof document !== "undefined") {
       || row.previousElementSibling?.querySelector("[data-log-exercise-name]")
       || $("#addLogExercise");
     row.remove();
+    updateLogExerciseRowLabels();
+    $("#logExerciseEmptyState").hidden = $("#logExerciseList").children.length > 0;
     setLogValidationMessage();
     focusTarget.focus();
   });
@@ -7227,7 +7500,8 @@ if (typeof document !== "undefined") {
       weightUnit: firstExercise?.weightUnit || "kg",
       exercises: normalizedExercises,
       ...(notes || wasEditing ? { notes } : {}),
-      sessionId: logSessionId
+      sessionId: logSessionId,
+      ...(logCompletionStatus ? { completionStatus: logCompletionStatus } : {})
     };
 
     logSubmissionInProgress = true;
@@ -7280,6 +7554,9 @@ if (typeof document !== "undefined") {
   function timerFormat(seconds) { return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; }
   function updateWorkoutTimerControl() {
     const activeSession = appData.activeWorkoutSession;
+    $("#guidedFinishEarly").disabled = !guidedWorkoutActive || activeSession?.status !== "running";
+    $("#guidedExerciseToggle").disabled = !guidedWorkoutActive
+      || !["running", "paused"].includes(activeSession?.status);
     if (!activeSession) {
       $("#timerStart").innerHTML = timerRunning
         ? "Ⅱ Pause timer"
