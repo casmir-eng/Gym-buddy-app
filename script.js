@@ -1,4 +1,6 @@
 const STORE_KEY = "formFlowGymBuddy_v1";
+const COMPLETION_DRAFT_KEY = "formFlowGymBuddy_completionDraft_v1";
+const COMPLETION_DRAFT_VERSION = 1;
 const LOCATION_LABELS = {
   home: "At home",
   gym: "At the gym"
@@ -630,6 +632,132 @@ function getWorkoutCompletionStatusLabel(completionStatus) {
   if (completionStatus === "full") return "Full Workout";
   if (completionStatus === "partial") return "Partial Workout";
   return "Completion status unavailable";
+}
+
+function normalizeCompletionFormDraft(draft) {
+  if (!draft || typeof draft !== "object" || Array.isArray(draft)
+    || draft.version !== COMPLETION_DRAFT_VERSION
+    || typeof draft.sessionId !== "string" || !draft.sessionId.trim()
+    || !draft.values || typeof draft.values !== "object" || Array.isArray(draft.values)) {
+    return null;
+  }
+
+  const values = draft.values;
+  const stringFields = ["name", "location", "duration", "feeling", "date", "notes"];
+  if (!stringFields.every((field) => typeof values[field] === "string")
+    || values.name.length > 1000
+    || values.duration.length > 20
+    || values.date.length > 10
+    || (values.date && !isValidDateKey(values.date))
+    || values.notes.length > 2000
+    || !["At home", "At the gym"].includes(values.location)
+    || !["Good", "Okay", "Challenging", "Relaxing"].includes(values.feeling)
+    || !Array.isArray(values.exercises) || values.exercises.length > 200) {
+    return null;
+  }
+
+  const exercises = [];
+  for (const exercise of values.exercises) {
+    if (!exercise || typeof exercise !== "object" || Array.isArray(exercise)
+      || (exercise.id !== undefined && (typeof exercise.id !== "string" || exercise.id.length > 128))
+      || typeof exercise.name !== "string" || exercise.name.length > 60
+      || typeof exercise.sets !== "string" || exercise.sets.length > 20
+      || typeof exercise.reps !== "string" || exercise.reps.length > 20
+      || typeof exercise.weight !== "string" || exercise.weight.length > 20
+      || !["kg", "lb"].includes(exercise.weightUnit)
+      || typeof exercise.notes !== "string" || exercise.notes.length > 1000) {
+      return null;
+    }
+
+    exercises.push({
+      ...(exercise.id === undefined ? {} : { id: exercise.id }),
+      name: exercise.name,
+      sets: exercise.sets,
+      reps: exercise.reps,
+      weight: exercise.weight,
+      weightUnit: exercise.weightUnit,
+      notes: exercise.notes
+    });
+  }
+
+  return {
+    version: COMPLETION_DRAFT_VERSION,
+    sessionId: draft.sessionId.trim(),
+    values: {
+      name: values.name,
+      location: values.location,
+      duration: values.duration,
+      feeling: values.feeling,
+      date: values.date,
+      notes: values.notes,
+      exercises
+    }
+  };
+}
+
+function getCompletionFormDraftForSession(draft, sessionId) {
+  const normalized = normalizeCompletionFormDraft(draft);
+  return normalized && normalized.sessionId === sessionId ? normalized : null;
+}
+
+function readCompletionFormDraft(storage) {
+  if (!storage || typeof storage.getItem !== "function" || typeof storage.removeItem !== "function") {
+    return { draft: null, error: new Error("Completion draft storage is unavailable.") };
+  }
+
+  let serialized;
+  try {
+    serialized = storage.getItem(COMPLETION_DRAFT_KEY);
+  } catch (error) {
+    return { draft: null, error };
+  }
+  if (serialized === null) return { draft: null, error: null };
+
+  let parsed;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    parsed = null;
+  }
+  const draft = normalizeCompletionFormDraft(parsed);
+  if (draft) return { draft, error: null };
+
+  try {
+    storage.removeItem(COMPLETION_DRAFT_KEY);
+    return { draft: null, error: null, discarded: true };
+  } catch (error) {
+    return { draft: null, error };
+  }
+}
+
+function writeCompletionFormDraft(storage, draft) {
+  const normalized = normalizeCompletionFormDraft(draft);
+  if (!normalized) {
+    return { success: false, error: new TypeError("Completion draft is invalid.") };
+  }
+  if (!storage || typeof storage.setItem !== "function") {
+    return { success: false, error: new Error("Completion draft storage is unavailable.") };
+  }
+  try {
+    storage.setItem(COMPLETION_DRAFT_KEY, JSON.stringify(normalized));
+    return { success: true, error: null };
+  } catch (error) {
+    return { success: false, error };
+  }
+}
+
+function clearCompletionFormDraft(storage, sessionId) {
+  const current = readCompletionFormDraft(storage);
+  if (current.error) return { success: false, error: current.error, cleared: false };
+  if (!current.draft || current.draft.sessionId !== sessionId) {
+    return { success: true, error: null, cleared: false };
+  }
+  try {
+    storage.removeItem(COMPLETION_DRAFT_KEY);
+    return { success: true, error: null, cleared: true };
+  } catch (error) {
+    return { success: false, error, cleared: false };
+  }
 }
 
 function formatWorkoutElapsedTime(elapsedSeconds) {
@@ -1998,6 +2126,8 @@ let completionDurationSessionId = null;
 let selectedScheduledSessionId = null;
 let logScheduledSessionId = null;
 let logSubmissionInProgress = false;
+let completionDraftSessionId = null;
+let completionDraftWarningShown = false;
 
 function createWorkoutEquipmentRequirements({
   required = [],
@@ -4810,6 +4940,11 @@ if (typeof module !== "undefined" && module.exports) {
     resumeActiveWorkoutSession,
     completeActiveWorkoutSession,
     getWorkoutCompletionStatusLabel,
+    normalizeCompletionFormDraft,
+    getCompletionFormDraftForSession,
+    readCompletionFormDraft,
+    writeCompletionFormDraft,
+    clearCompletionFormDraft,
     formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds,
     getTimerRemainingSeconds,
@@ -6925,13 +7060,13 @@ if (typeof document !== "undefined") {
     });
   }
 
-  function renderLogExerciseRows(exercises = []) {
+  function renderLogExerciseRows(exercises = [], preserveEmptyRows = false) {
     const list = $("#logExerciseList");
     const recordedExercises = Array.isArray(exercises)
       ? exercises.filter((exercise) => exercise
         && typeof exercise === "object"
         && !Array.isArray(exercise)
-        && hasWorkoutExerciseContent(exercise))
+        && (preserveEmptyRows || hasWorkoutExerciseContent(exercise)))
       : [];
     list.replaceChildren();
     recordedExercises.forEach((exercise) => {
@@ -6961,6 +7096,86 @@ if (typeof document !== "undefined") {
     const validationMessage = $("#logValidationMessage");
     validationMessage.textContent = message;
     validationMessage.hidden = !message;
+  }
+
+  function getCompletionDraftStorage() {
+    try {
+      return typeof localStorage === "undefined" ? null : localStorage;
+    } catch {
+      return null;
+    }
+  }
+
+  function reportCompletionDraftFailure(error, message) {
+    console.error("Could not update the temporary workout completion draft.", error);
+    showToast(message);
+  }
+
+  function saveCompletionFormDraft() {
+    const activeSession = appData.activeWorkoutSession;
+    if (!completionDraftSessionId || logSessionId !== completionDraftSessionId
+      || activeSession?.status !== "completed"
+      || activeSession.sessionId !== completionDraftSessionId) {
+      return true;
+    }
+
+    const exercises = $$("#logExerciseList .log-exercise-entry").map((row) => ({
+      ...(row.dataset.exerciseId ? { id: row.dataset.exerciseId } : {}),
+      name: row.querySelector("[data-log-exercise-name]").value,
+      sets: row.querySelector("[data-log-exercise-sets]").value,
+      reps: row.querySelector("[data-log-exercise-reps]").value,
+      weight: row.querySelector("[data-log-exercise-weight]").value,
+      weightUnit: row.querySelector("[data-log-exercise-unit]").value,
+      notes: row.querySelector("[data-log-exercise-notes]").value
+    }));
+    const result = writeCompletionFormDraft(getCompletionDraftStorage(), {
+      version: COMPLETION_DRAFT_VERSION,
+      sessionId: completionDraftSessionId,
+      values: {
+        name: $("#logName").value,
+        location: $("#logLocation").value,
+        duration: $("#logDuration").value,
+        feeling: $("#logFeeling").value,
+        date: $("#logDate").value,
+        notes: $("#logNotes").value,
+        exercises
+      }
+    });
+    if (result.success) return true;
+    if (!completionDraftWarningShown) {
+      completionDraftWarningShown = true;
+      reportCompletionDraftFailure(result.error, "Unsaved workout edits could not be saved for recovery.");
+    }
+    return false;
+  }
+
+  function restoreCompletionFormDraft(sessionId) {
+    const result = readCompletionFormDraft(getCompletionDraftStorage());
+    if (result.error) {
+      completionDraftWarningShown = true;
+      reportCompletionDraftFailure(result.error, "The saved workout draft could not be read.");
+      return false;
+    }
+    if (result.discarded) showToast("An invalid or outdated workout draft was discarded.");
+    const draft = getCompletionFormDraftForSession(result.draft, sessionId);
+    if (!draft) return false;
+
+    const { values } = draft;
+    $("#logName").value = values.name;
+    $("#logLocation").value = values.location;
+    $("#logDuration").value = values.duration;
+    $("#logFeeling").value = values.feeling;
+    $("#logDate").value = values.date;
+    $("#logNotes").value = values.notes;
+    renderLogExerciseRows(values.exercises, true);
+    return true;
+  }
+
+  function clearCompletionDraftForSession(sessionId, message) {
+    const result = clearCompletionFormDraft(getCompletionDraftStorage(), sessionId);
+    if (result.success) return true;
+    reportCompletionDraftFailure(result.error, message);
+    return false;
   }
 
   function openLogModal(w = null, logId = null, guidedElapsedSeconds = null, scheduledSessionId = null) {
@@ -7006,6 +7221,8 @@ if (typeof document !== "undefined") {
       || (isWorkoutTemplate && activeSession?.workoutId === w.id
         ? activeSession.sessionId
         : isWorkoutTemplate || !log ? createWorkoutSessionId() : null);
+    completionDraftSessionId = completedSessionMatches ? activeSession.sessionId : null;
+    completionDraftWarningShown = false;
     logCompletionStatus = isWorkoutTemplate
       ? activeSession?.workoutId === w.id ? activeSession.completionStatus || null : null
       : log?.completionStatus || null;
@@ -7075,6 +7292,8 @@ if (typeof document !== "undefined") {
       $("#logFeeling").value = "Good";
       $("#logDate").value = getLocalDateKey(new Date());
     }
+
+    if (completionDraftSessionId) restoreCompletionFormDraft(completionDraftSessionId);
 
     $("#modalTitle").textContent = hasGuidedDuration
       ? "Workout Complete"
@@ -7183,7 +7402,8 @@ if (typeof document !== "undefined") {
       : "Your paused workout session was restored.");
   }
 
-  function closeLogModal() {
+  function closeLogModal({ persistDraft = true } = {}) {
+    if (persistDraft) saveCompletionFormDraft();
     logSubmissionInProgress = false;
     $("#saveLogButton").disabled = false;
     setLogValidationMessage();
@@ -7193,6 +7413,8 @@ if (typeof document !== "undefined") {
     logSessionId = null;
     logCompletionStatus = null;
     logScheduledSessionId = null;
+    completionDraftSessionId = null;
+    completionDraftWarningShown = false;
     selectedScheduledSessionId = null;
     $("#guidedDurationConfirmation").hidden = true;
     $("#guidedDurationConfirmation").textContent = "";
@@ -7215,14 +7437,18 @@ if (typeof document !== "undefined") {
       appData.activeWorkoutSession = activeSession;
       return;
     }
-    closeLogModal();
+    const draftCleared = clearCompletionDraftForSession(
+      activeSession.sessionId,
+      "The workout was discarded, but its temporary draft could not be cleared."
+    );
+    closeLogModal({ persistDraft: false });
     selectedWorkout = null;
     guidedWorkoutActive = false;
     setGuidedWorkoutVisibility(false);
     $("#timerStart").innerHTML = "▶ Start timer";
     updateTimer();
     persistActiveWorkoutTimerSnapshot(false, timerRemainingMs);
-    showToast("Completed workout discarded.");
+    if (draftCleared) showToast("Completed workout discarded.");
   }
 
   function openClearHistoryModal() {
@@ -7429,6 +7655,7 @@ if (typeof document !== "undefined") {
     updateLogExerciseRowLabels();
     $("#logExerciseEmptyState").hidden = true;
     setLogValidationMessage();
+    saveCompletionFormDraft();
     list.querySelector(".log-exercise-entry:last-child [data-log-exercise-name]").focus();
   });
   $("#logExerciseList").addEventListener("click", (event) => {
@@ -7442,10 +7669,17 @@ if (typeof document !== "undefined") {
     updateLogExerciseRowLabels();
     $("#logExerciseEmptyState").hidden = $("#logExerciseList").children.length > 0;
     setLogValidationMessage();
+    saveCompletionFormDraft();
     focusTarget.focus();
   });
-  $("#logForm").addEventListener("input", () => setLogValidationMessage());
-  $("#logForm").addEventListener("change", () => setLogValidationMessage());
+  $("#logForm").addEventListener("input", () => {
+    setLogValidationMessage();
+    saveCompletionFormDraft();
+  });
+  $("#logForm").addEventListener("change", () => {
+    setLogValidationMessage();
+    saveCompletionFormDraft();
+  });
   $("#closeWorkoutDetails").addEventListener("click", () => closeWorkoutDetailsModal());
   $("#workoutDetailsModal").addEventListener("click", (event) => {
     if (event.target === $("#workoutDetailsModal")) closeWorkoutDetailsModal();
@@ -7545,7 +7779,13 @@ if (typeof document !== "undefined") {
       renderProgress();
       return;
     }
-    closeLogModal();
+    if (completedSessionToClear) {
+      clearCompletionDraftForSession(
+        completedSessionToClear.sessionId,
+        "The workout was saved, but its temporary draft could not be cleared."
+      );
+    }
+    closeLogModal({ persistDraft: false });
     renderProgress();
     renderDailyPlan();
     renderBeginnerPage();

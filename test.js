@@ -36,7 +36,10 @@ evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     normalizeActiveWorkoutExerciseResults, upsertActiveWorkoutExerciseResult,
     getActiveWorkoutElapsedMilliseconds, formatActiveWorkoutDurationClock,
     pauseActiveWorkoutSession, resumeActiveWorkoutSession,
-    completeActiveWorkoutSession, getWorkoutCompletionStatusLabel, formatWorkoutElapsedTime,
+    completeActiveWorkoutSession, getWorkoutCompletionStatusLabel,
+    normalizeCompletionFormDraft, getCompletionFormDraftForSession,
+    readCompletionFormDraft, writeCompletionFormDraft, clearCompletionFormDraft,
+    formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds, getTimerRemainingSeconds,
     buildPerformanceSnapshot, buildExerciseProgressHistory, buildExerciseWeightCharts, tutorials,
     getExerciseImageUrl, getTutorialImageFrames, getWorkoutImagePath, getExerciseImagePath,
@@ -3370,6 +3373,146 @@ assert.match(scriptSource, /getWorkoutLogExercises\(log\)/,
     'Editing legacy records uses the Phase 1 compatibility helper to populate an exercise row.');
 assert.match(scriptSource, /\$\("#cancelLog"\)\.addEventListener\("click"[\s\S]*?discardCompletedWorkoutSession\(\)/,
     'The existing discard behavior for completed sessions remains connected.');
+assert.match(scriptSource, /function closeLogModal\(\{ persistDraft = true \} = \{\}\)[\s\S]*?if \(persistDraft\) saveCompletionFormDraft\(\)/,
+    'Ordinary modal dismissal persists the current completion draft before resetting form identity.');
+assert.match(scriptSource, /function restoreCompletionFormDraft\(sessionId\)[\s\S]*?getCompletionFormDraftForSession\(result\.draft, sessionId\)[\s\S]*?renderLogExerciseRows\(values\.exercises, true\)/,
+    'Completion drafts restore only into the exact session and retain even newly added blank exercise rows.');
+const removeLogExerciseHandler = scriptSource.match(/\$\("#logExerciseList"\)\.addEventListener\("click", \(event\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(removeLogExerciseHandler, 'Exercise removal uses the existing delegated handler.');
+assert.match(removeLogExerciseHandler[1], /row\.remove\(\)[\s\S]*?saveCompletionFormDraft\(\)/,
+    'Removing an exercise persists the updated draft row list.');
+const addLogExerciseHandler = scriptSource.match(/\$\("#addLogExercise"\)\.addEventListener\("click", \(\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(addLogExerciseHandler, 'Manual exercise addition uses the existing handler.');
+assert.match(addLogExerciseHandler[1], /list\.append\(createLogExerciseRow\(\)\)[\s\S]*?saveCompletionFormDraft\(\)/,
+    'Adding an exercise persists the updated draft row list.');
+assert.match(scriptSource, /\$\("#logForm"\)\.addEventListener\("input", \(\) => \{\s*setLogValidationMessage\(\);\s*saveCompletionFormDraft\(\);[\s\S]*?\$\("#logForm"\)\.addEventListener\("change", \(\) => \{\s*setLogValidationMessage\(\);\s*saveCompletionFormDraft\(\);/,
+    'Editing workout fields or exercise values persists the current draft.');
+assert.match(scriptSource, /function openLogModal[\s\S]*?completionDraftSessionId = completedSessionMatches \? activeSession\.sessionId : null[\s\S]*?if \(completionDraftSessionId\) restoreCompletionFormDraft\(completionDraftSessionId\)/,
+    'Draft restoration is limited to the matching completed active workout session.');
+const completionDraftSubmitHandler = scriptSource.match(/\$\("#logForm"\)\.addEventListener\("submit", \(event\) => \{([\s\S]*?)\n  \}\);/);
+assert.ok(completionDraftSubmitHandler, 'The workout form keeps its existing submit handler.');
+assert.match(completionDraftSubmitHandler[1], /if \(completedSessionToClear\) \{\s*clearCompletionDraftForSession\(\s*completedSessionToClear\.sessionId[\s\S]*?closeLogModal\(\{ persistDraft: false \}\)/,
+    'A successful completion save clears only its matching draft and does not recreate it on close.');
+const discardCompletedSessionSource = scriptSource.match(/function discardCompletedWorkoutSession\(\) \{([\s\S]*?)\n  \}\n\n  function openClearHistoryModal/);
+assert.ok(discardCompletedSessionSource, 'Completed-session discard uses its dedicated handler.');
+assert.match(discardCompletedSessionSource[1], /if \(!saveData\(\)\) \{\s*appData\.activeWorkoutSession = activeSession;\s*return;\s*\}[\s\S]*?clearCompletionDraftForSession\(\s*activeSession\.sessionId[\s\S]*?closeLogModal\(\{ persistDraft: false \}\)/,
+    'Explicit discard clears the matching draft only after the completed session is removed successfully.');
+const completionDraftStorageKey = 'formFlowGymBuddy_completionDraft_v1';
+assert.match(scriptSource, /const STORE_KEY = "formFlowGymBuddy_v1"/,
+    'Completion drafts do not replace the existing application storage key.');
+const completionDraft = {
+    version: 1,
+    sessionId: 'completed-session-draft-test',
+    values: {
+        name: 'Edited workout',
+        location: 'At the gym',
+        duration: '17',
+        feeling: 'Challenging',
+        date: '2026-12-05',
+        notes: 'Workout notes preserved',
+        exercises: [
+            {
+                id: 'guided-step-0',
+                name: 'Updated squat',
+                sets: '4',
+                reps: '9',
+                weight: '20',
+                weightUnit: 'kg',
+                notes: 'edited recorded row'
+            },
+            {
+                name: 'Manual row',
+                sets: '2',
+                reps: '12',
+                weight: '',
+                weightUnit: 'lb',
+                notes: 'added row'
+            },
+            {
+                name: '',
+                sets: '',
+                reps: '',
+                weight: '',
+                weightUnit: 'kg',
+                notes: ''
+            }
+        ]
+    }
+};
+const completionDraftStorageData = new Map();
+const completionDraftStorage = {
+    getItem(key) {
+        assert.equal(key, completionDraftStorageKey);
+        return completionDraftStorageData.has(key) ? completionDraftStorageData.get(key) : null;
+    },
+    setItem(key, value) {
+        assert.equal(key, completionDraftStorageKey);
+        completionDraftStorageData.set(key, value);
+    },
+    removeItem(key) {
+        assert.equal(key, completionDraftStorageKey);
+        completionDraftStorageData.delete(key);
+    }
+};
+assert.equal(writeCompletionFormDraft(completionDraftStorage, completionDraft).success, true,
+    'A valid completion form draft can be saved in its own storage key.');
+assert.deepEqual(readCompletionFormDraft(completionDraftStorage).draft, completionDraft,
+    'Workout fields and edited, manually added, and blank exercise rows round-trip through the draft store.');
+assert.equal(getCompletionFormDraftForSession(completionDraft, completionDraft.sessionId).sessionId,
+    completionDraft.sessionId, 'A draft restores for its exact workout session ID.');
+assert.equal(getCompletionFormDraftForSession(completionDraft, 'different-session'), null,
+    'A draft from another workout session is never restored.');
+assert.equal(completionDraftStorageData.has('formFlowGymBuddy_v1'), false,
+    'Draft persistence does not write to the final workout storage key.');
+assert.equal(writeCompletionFormDraft({
+    setItem() {
+        throw new Error('Storage unavailable');
+    }
+}, completionDraft).success, false, 'A storage failure is reported rather than treated as a saved draft.');
+const failedDraftCommitState = { logs: [], trainingPlan: null };
+const failedDraftCommit = commitWorkoutLogToState(failedDraftCommitState, {
+    name: completionDraft.values.name,
+    location: 'gym',
+    duration: 17,
+    feeling: completionDraft.values.feeling,
+    date: completionDraft.values.date,
+    sessionId: completionDraft.sessionId
+}, { persist: () => false });
+assert.equal(failedDraftCommit.error, 'storage-failed');
+assert.deepEqual(readCompletionFormDraft(completionDraftStorage).draft, completionDraft,
+    'A failed workout-log save leaves the matching completion draft available for recovery.');
+const successfulDraftCommitState = { logs: [], trainingPlan: null };
+const successfulDraftCommit = commitWorkoutLogToState(successfulDraftCommitState, {
+    name: completionDraft.values.name,
+    location: 'gym',
+    duration: 17,
+    feeling: completionDraft.values.feeling,
+    date: completionDraft.values.date,
+    sessionId: completionDraft.sessionId
+}, { persist: () => true });
+assert.equal(successfulDraftCommit.success, true);
+assert.deepEqual(clearCompletionFormDraft(completionDraftStorage, completionDraft.sessionId), {
+    success: true, error: null, cleared: true
+}, 'A successful save clears the draft associated with that exact session.');
+assert.equal(readCompletionFormDraft(completionDraftStorage).draft, null);
+assert.equal(writeCompletionFormDraft(completionDraftStorage, completionDraft).success, true);
+assert.equal(clearCompletionFormDraft(completionDraftStorage, 'different-session').cleared, false,
+    'Discarding another session cannot clear this session’s draft.');
+assert.equal(readCompletionFormDraft(completionDraftStorage).draft.sessionId, completionDraft.sessionId,
+    'An ordinary close or mismatched discard retains the untouched draft.');
+for (const malformedValue of [
+    '{invalid json',
+    JSON.stringify({ ...completionDraft, version: 0 }),
+    JSON.stringify({ ...completionDraft, values: { ...completionDraft.values, exercises: [{}] } }),
+    JSON.stringify({ ...completionDraft, values: { ...completionDraft.values, date: '2026-02-30' } })
+]) {
+    completionDraftStorageData.set(completionDraftStorageKey, malformedValue);
+    const malformedDraftResult = readCompletionFormDraft(completionDraftStorage);
+    assert.equal(malformedDraftResult.draft, null);
+    assert.equal(malformedDraftResult.discarded, true);
+    assert.equal(completionDraftStorageData.has(completionDraftStorageKey), false,
+        'Malformed or outdated draft data is discarded without affecting workout logs.');
+}
 assert.match(scriptSource, /duration: \$\("#logDuration"\)\.value/,
     'The duration field value is the one submitted to workout history.');
 assert.match(scriptSource, /startSelectedWorkoutTimer\(workout, selectedWorkoutPlanLevel, selectedScheduledSessionId\)/,
