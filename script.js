@@ -1,6 +1,58 @@
 const STORE_KEY = "formFlowGymBuddy_v1";
 const COMPLETION_DRAFT_KEY = "formFlowGymBuddy_completionDraft_v1";
 const COMPLETION_DRAFT_VERSION = 1;
+const SCHEMA_BACKUP_KEY = "formFlowGymBuddy_v1_preMigrationBackup";
+const MAIN_SCHEMA_VERSION = 4;
+const CORRUPTED_BACKUP_SUFFIX = "_corruptedBackup";
+const safeStorage = {
+  check(storage = typeof localStorage === "undefined" ? null : localStorage) {
+    if (!storage) return { ok: false, error: new Error("LocalStorage is unavailable.") };
+    if (typeof storage.getItem !== "function"
+      || typeof storage.setItem !== "function") {
+      return { ok: false, error: new Error("LocalStorage is unavailable.") };
+    }
+    return { ok: true, error: null };
+  },
+  get(key, storage = typeof localStorage === "undefined" ? null : localStorage) {
+    if (!storage) return { ok: false, value: null, error: new Error("LocalStorage is unavailable.") };
+    try {
+      return { ok: true, value: storage.getItem(key), error: null };
+    } catch (error) {
+      return { ok: false, value: null, error };
+    }
+  },
+  set(key, value, storage = typeof localStorage === "undefined" ? null : localStorage) {
+    if (!storage) return { ok: false, error: new Error("LocalStorage is unavailable.") };
+    try {
+      storage.setItem(key, value);
+      return { ok: true, error: null };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  },
+  remove(key, storage = typeof localStorage === "undefined" ? null : localStorage) {
+    if (!storage) return { ok: false, error: new Error("LocalStorage is unavailable.") };
+    try {
+      storage.removeItem(key);
+      return { ok: true, error: null };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  },
+  parseJson(rawValue) {
+    if (rawValue === null) return { ok: true, value: null, corrupted: false, error: null };
+    try {
+      const value = JSON.parse(rawValue);
+      return { ok: true, value, corrupted: false, error: null };
+    } catch (error) {
+      return { ok: false, value: null, corrupted: true, rawValue, error };
+    }
+  },
+  backupCorrupted(key, rawValue, storage = typeof localStorage === "undefined" ? null : localStorage) {
+    if (rawValue === null) return { ok: true, error: null };
+    return this.set(`${key}${CORRUPTED_BACKUP_SUFFIX}`, rawValue, storage);
+  }
+};
 const LOCATION_LABELS = {
   home: "At home",
   gym: "At the gym"
@@ -722,6 +774,7 @@ function readCompletionFormDraft(storage) {
   const draft = normalizeCompletionFormDraft(parsed);
   if (draft) return { draft, error: null };
 
+  safeStorage.backupCorrupted(COMPLETION_DRAFT_KEY, serialized, storage);
   try {
     storage.removeItem(COMPLETION_DRAFT_KEY);
     return { draft: null, error: null, discarded: true };
@@ -2016,7 +2069,67 @@ function validateWorkoutLog(log) {
   return { valid: true };
 }
 
+function migrateAppData(rawData = {}) {
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+    return null;
+  }
+
+  let migrated = { ...rawData };
+  let version = Number.isInteger(migrated.schemaVersion)
+    ? migrated.schemaVersion
+    : 0;
+
+  if (version < 1) {
+    const preferences = createCanonicalPreferences(migrated);
+    migrated = {
+      ...migrated,
+      canonicalPreferences: preferences,
+      goal: preferences.goal,
+      planFocus: preferences.focus,
+      planLevel: preferences.level,
+      trainingLevel: preferences.level,
+      mode: preferences.location,
+      equipment: preferences.equipment,
+      equipmentInventory: preferences.equipmentInventory,
+      sessionLength: preferences.sessionLength,
+      trainingDays: preferences.trainingDays,
+      frequency: preferences.trainingDays.length
+    };
+    version = 1;
+  }
+
+  if (version < 2) {
+    migrated = {
+      ...migrated,
+      logs: normalizeWorkoutLogs(Array.isArray(migrated.logs) ? migrated.logs : []),
+      archivedActivity: Array.isArray(migrated.archivedActivity) ? migrated.archivedActivity : []
+    };
+    version = 2;
+  }
+
+  if (version < 3) {
+    migrated.activeWorkoutSession = normalizeActiveWorkoutSession(migrated.activeWorkoutSession);
+    version = 3;
+  }
+
+  if (version < 4) {
+    migrated.trainingPlan = normalizeTrainingPlan(
+      migrated.trainingPlan && typeof migrated.trainingPlan === "object"
+        ? migrated.trainingPlan
+        : { version: 2, weekStarts: [], sessions: [] }
+    );
+    migrated.rescheduledSessions = Array.isArray(migrated.rescheduledSessions)
+      ? migrated.rescheduledSessions
+      : [];
+    version = 4;
+  }
+
+  migrated.schemaVersion = MAIN_SCHEMA_VERSION;
+  return migrated;
+}
+
 let appData = {
+  schemaVersion: MAIN_SCHEMA_VERSION,
   logs: [],
   archivedActivity: [],
   theme: "dark",
@@ -2044,64 +2157,98 @@ let appData = {
   setupComplete: false
 };
 let storageLoadError = null;
-if (typeof localStorage !== "undefined") {
-  try {
-    const storedValue = localStorage.getItem(STORE_KEY);
-    const stored = storedValue === null ? {} : JSON.parse(storedValue);
-    if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
-      throw new Error("Stored Gym Buddy data is not a valid object.");
+let storageAvailable = true;
+const storageCheck = safeStorage.check();
+storageAvailable = storageCheck.ok;
+if (!storageAvailable) {
+  storageLoadError = storageCheck.error;
+  console.error("Browser storage is unavailable.", storageCheck.error);
+} else {
+  const mainRead = safeStorage.get(STORE_KEY);
+  if (!mainRead.ok) {
+    storageLoadError = mainRead.error;
+    storageAvailable = false;
+  } else {
+    const storedValue = mainRead.value;
+    const parsed = safeStorage.parseJson(storedValue);
+    if (parsed.corrupted) {
+      safeStorage.backupCorrupted(STORE_KEY, storedValue);
+      storageLoadError = parsed.error;
+      console.error("Stored Gym Buddy data was corrupted. Existing value was backed up unchanged.", parsed.error);
+    } else {
+      const stored = storedValue === null ? {} : parsed.value;
+      if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+        storageLoadError = new Error("Stored Gym Buddy data is not a valid object.");
+        safeStorage.backupCorrupted(STORE_KEY, storedValue);
+      } else if (stored.logs !== undefined && !Array.isArray(stored.logs)) {
+        storageLoadError = new Error("Stored workout history is not a valid list.");
+        safeStorage.backupCorrupted(STORE_KEY, storedValue);
+      } else {
+        let migratedStored = stored;
+        const storedVersion = Number.isInteger(stored.schemaVersion)
+          ? stored.schemaVersion
+          : 0;
+        if (storedValue !== null && storedVersion < MAIN_SCHEMA_VERSION) {
+          safeStorage.set(SCHEMA_BACKUP_KEY, storedValue);
+          migratedStored = migrateAppData(stored);
+          if (!migratedStored) {
+            storageLoadError = new Error("Stored Gym Buddy data could not be migrated.");
+          }
+        } else if (storedValue !== null) {
+          migratedStored = migrateAppData(stored);
+        }
+        if (!storageLoadError && migratedStored) {
+          const storedPreferences = migratedStored.canonicalPreferences && typeof migratedStored.canonicalPreferences === "object" && !Array.isArray(migratedStored.canonicalPreferences)
+            ? migratedStored.canonicalPreferences
+            : {};
+          const savedPreferences = createCanonicalPreferences({
+            ...migratedStored,
+            ...storedPreferences,
+            goal: storedPreferences.goal || migratedStored.goal || migratedStored.planFocus || "balanced",
+            planFocus: migratedStored.planFocus || migratedStored.goal || "balanced"
+          });
+          const normalizedLogs = normalizeWorkoutLogs(migratedStored.logs);
+          appData = {
+            ...appData,
+            ...migratedStored,
+            schemaVersion: MAIN_SCHEMA_VERSION,
+            canonicalPreferences: savedPreferences,
+            navigationLayout: migratedStored.navigationLayout === "top" ? "top" : "sidebar",
+            archivedActivity: Array.isArray(migratedStored.archivedActivity) ? migratedStored.archivedActivity : [],
+            theme: normalizeTheme(migratedStored.theme),
+            mode: savedPreferences.location,
+            planFocus: savedPreferences.focus,
+            goal: savedPreferences.goal,
+            frequency: savedPreferences.trainingDays.length,
+            sessionLength: savedPreferences.sessionLength,
+            equipment: savedPreferences.equipment,
+            equipmentInventory: savedPreferences.equipmentInventory,
+            trainingDays: savedPreferences.trainingDays,
+            trainingPlan: migratedStored.trainingPlan === undefined ? appData.trainingPlan : migratedStored.trainingPlan,
+            rescheduledSessions: Array.isArray(migratedStored.rescheduledSessions) ? migratedStored.rescheduledSessions : [],
+            fitnessAssessment: migratedStored.fitnessAssessment && typeof migratedStored.fitnessAssessment === "object"
+              ? migratedStored.fitnessAssessment
+              : null,
+            assessmentHistory: Array.isArray(migratedStored.assessmentHistory)
+              ? migratedStored.assessmentHistory.filter((item) => item && typeof item === "object"
+                && /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ""))
+                && Number.isFinite(Number(item.score))
+                && item.categories && typeof item.categories === "object")
+              : [],
+            assessmentPromptDismissed: Boolean(migratedStored.assessmentPromptDismissed),
+            activeWorkoutSession: normalizeActiveWorkoutSession(migratedStored.activeWorkoutSession),
+            trainingLevel: savedPreferences.level,
+            planLevel: savedPreferences.level,
+            setupComplete: Boolean(migratedStored.setupComplete),
+            logs: normalizedLogs
+          };
+          if (storedValue !== null && storedVersion < MAIN_SCHEMA_VERSION) {
+            const migratedSave = safeStorage.set(STORE_KEY, JSON.stringify(appData));
+            if (!migratedSave.ok) storageLoadError = migratedSave.error;
+          }
+        }
+      }
     }
-    if (stored.logs !== undefined && !Array.isArray(stored.logs)) {
-      throw new Error("Stored workout history is not a valid list.");
-    }
-    const normalizedLogs = normalizeWorkoutLogs(stored.logs);
-
-    const storedPreferences = stored.canonicalPreferences && typeof stored.canonicalPreferences === "object" && !Array.isArray(stored.canonicalPreferences)
-      ? stored.canonicalPreferences
-      : {};
-    const savedPreferences = createCanonicalPreferences({
-      ...stored,
-      ...storedPreferences,
-      goal: storedPreferences.goal || stored.goal || stored.planFocus || "balanced",
-      planFocus: stored.planFocus || stored.goal || "balanced"
-    });
-
-    appData = {
-      ...appData,
-      ...stored,
-      canonicalPreferences: savedPreferences,
-      navigationLayout: stored.navigationLayout === "top" ? "top" : "sidebar",
-      archivedActivity: Array.isArray(stored.archivedActivity) ? stored.archivedActivity : [],
-      theme: normalizeTheme(stored.theme),
-      mode: savedPreferences.location,
-      planFocus: savedPreferences.focus,
-      goal: savedPreferences.goal,
-      frequency: savedPreferences.trainingDays.length,
-      sessionLength: savedPreferences.sessionLength,
-      equipment: savedPreferences.equipment,
-      equipmentInventory: savedPreferences.equipmentInventory,
-      trainingDays: savedPreferences.trainingDays,
-      trainingPlan: stored.trainingPlan === undefined ? appData.trainingPlan : stored.trainingPlan,
-      rescheduledSessions: Array.isArray(stored.rescheduledSessions) ? stored.rescheduledSessions : [],
-      fitnessAssessment: stored.fitnessAssessment && typeof stored.fitnessAssessment === "object"
-        ? stored.fitnessAssessment
-        : null,
-      assessmentHistory: Array.isArray(stored.assessmentHistory)
-        ? stored.assessmentHistory.filter((item) => item && typeof item === "object"
-          && /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ""))
-          && Number.isFinite(Number(item.score))
-          && item.categories && typeof item.categories === "object")
-        : [],
-      assessmentPromptDismissed: Boolean(stored.assessmentPromptDismissed),
-      activeWorkoutSession: normalizeActiveWorkoutSession(stored.activeWorkoutSession),
-      trainingLevel: savedPreferences.level,
-      planLevel: savedPreferences.level,
-      setupComplete: Boolean(stored.setupComplete),
-      logs: normalizedLogs
-    };
-  } catch (error) {
-    storageLoadError = error;
-    console.error("Could not read Gym Buddy data. Existing browser data was left unchanged.", error);
   }
 }
 
@@ -2128,6 +2275,7 @@ let logScheduledSessionId = null;
 let logSubmissionInProgress = false;
 let completionDraftSessionId = null;
 let completionDraftWarningShown = false;
+let pendingImportBackup = null;
 
 function createWorkoutEquipmentRequirements({
   required = [],
@@ -3856,15 +4004,103 @@ function clearWorkoutHistoryState(state, persist) {
   return { success: true };
 }
 
-function buildCompleteDataExport(data, exportedAt = new Date().toISOString()) {
+function validateImportedGymBuddyBackup(input) {
+  let backup = input;
+  if (typeof input === "string") {
+    const parsed = safeStorage.parseJson(input);
+    if (!parsed.ok) return { ok: false, error: "The selected file is not valid JSON.", backup: null };
+    backup = parsed.value;
+  }
+  if (!backup || typeof backup !== "object" || Array.isArray(backup)
+    || backup.format !== "gym-buddy-complete-backup"
+    || !backup.data || typeof backup.data !== "object" || Array.isArray(backup.data)
+    || !Array.isArray(backup.data.logs)
+    || (backup.data.trainingPlan !== undefined
+      && backup.data.trainingPlan !== null
+      && (typeof backup.data.trainingPlan !== "object" || Array.isArray(backup.data.trainingPlan)))) {
+    return { ok: false, error: "This is not a valid Gym Buddy backup.", backup: null };
+  }
+  if (backup.manifest && (typeof backup.manifest !== "object" || Array.isArray(backup.manifest))) {
+    return { ok: false, error: "The backup manifest is invalid.", backup: null };
+  }
+  const sourceVersion = Number.isInteger(backup.data.schemaVersion)
+    ? backup.data.schemaVersion
+    : 0;
+  if (sourceVersion > MAIN_SCHEMA_VERSION) {
+    return { ok: false, error: "This backup uses a newer Gym Buddy data version.", backup: null };
+  }
+  const migrated = migrateAppData(backup.data);
+  if (!migrated) return { ok: false, error: "The backup data could not be migrated.", backup: null };
+
+  let completionDraft = null;
+  if (backup.completionDraft !== undefined && backup.completionDraft !== null) {
+    completionDraft = normalizeCompletionFormDraft(backup.completionDraft);
+    if (!completionDraft) {
+      return { ok: false, error: "The backup completion draft is malformed.", backup: null };
+    }
+  }
+  return {
+    ok: true,
+    error: null,
+    backup,
+    migrated,
+    completionDraft,
+    preview: {
+      workoutCount: migrated.logs.length,
+      workoutLogCount: migrated.logs.length,
+      draftCount: completionDraft ? 1 : 0
+    }
+  };
+}
+
+function applyImportedGymBuddyBackup(input, storage = typeof localStorage === "undefined" ? null : localStorage) {
+  const validation = validateImportedGymBuddyBackup(input);
+  if (!validation.ok) return { success: false, error: validation.error };
+
+  const current = safeStorage.get(STORE_KEY, storage);
+  if (!current.ok) return { success: false, error: "Storage is unavailable." };
+
+  const importBackupKey = `formFlowGymBuddy_v1_importBackup_${Date.now()}`;
+  if (current.value !== null) {
+    const backupResult = safeStorage.set(importBackupKey, current.value, storage);
+    if (!backupResult.ok) return { success: false, error: "The current data could not be backed up." };
+  }
+
+  const mainResult = safeStorage.set(STORE_KEY, JSON.stringify(validation.migrated), storage);
+  if (!mainResult.ok) return { success: false, error: "The backup could not replace the current data." };
+
+  let draftResult = { ok: true, error: null };
+  if (validation.completionDraft) {
+    const writeResult = writeCompletionFormDraft(storage, validation.completionDraft);
+    draftResult = { ok: writeResult.success, error: writeResult.error };
+  } else {
+    draftResult = safeStorage.remove(COMPLETION_DRAFT_KEY, storage);
+  }
+  if (!draftResult.ok) {
+    if (current.value !== null) safeStorage.set(STORE_KEY, current.value, storage);
+    else safeStorage.remove(STORE_KEY, storage);
+    return { success: false, error: "The imported completion draft could not be saved." };
+  }
+  return { success: true, preview: validation.preview, backupKey: current.value !== null ? importBackupKey : null };
+}
+
+function buildCompleteDataExport(data, exportedAt = new Date().toISOString(), completionDraft = null) {
   const { dailyPlan: _dailyPlan, ...persistedData } = data;
   Object.keys(persistedData).forEach((key) => {
     if (/credential|password|secret|token|api.?key|private.?key|auth/i.test(key)) delete persistedData[key];
   });
+  const validDraft = normalizeCompletionFormDraft(completionDraft);
   return {
+    manifest: {
+      app: "Gym Buddy",
+      appVersion: "1.0.0",
+      schemaVersion: MAIN_SCHEMA_VERSION,
+      exportDate: exportedAt
+    },
     format: "gym-buddy-complete-backup",
     version: 1,
     exportedAt,
+    completionDraft: validDraft,
     data: persistedData
   };
 }
@@ -4875,6 +5111,7 @@ if (typeof module !== "undefined" && module.exports) {
     getWorkoutLogExercises,
     normalizeWorkoutLog,
     normalizeWorkoutLogs,
+    migrateAppData,
     getFilteredWorkoutLogs,
     getWorkoutHistoryViewState,
     getWorkoutHistoryDetails,
@@ -4914,6 +5151,8 @@ if (typeof module !== "undefined" && module.exports) {
     archiveWorkoutActivity,
     clearWorkoutHistoryState,
     buildCompleteDataExport,
+    validateImportedGymBuddyBackup,
+    applyImportedGymBuddyBackup,
     getMissedTrainingSessions,
     markPastTrainingSessionsMissed,
     findNextAvailablePreferredTrainingDate,
@@ -4948,6 +5187,7 @@ if (typeof module !== "undefined" && module.exports) {
     formatWorkoutElapsedTime,
     getTimerRemainingMilliseconds,
     getTimerRemainingSeconds,
+    safeStorage,
     buildPerformanceSnapshot,
     buildExerciseProgressHistory,
     buildExerciseWeightCharts,
@@ -5054,18 +5294,19 @@ if (typeof document !== "undefined") {
   });
 
   function saveData() {
-    if (storageLoadError) {
+    if (storageLoadError || !storageAvailable) {
       showToast("Saved data could not be read. Browser storage was left unchanged.");
       return false;
     }
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(appData));
-      return true;
-    } catch (error) {
-      console.error("Could not save Form & Flow data.", error);
+    const result = safeStorage.set(STORE_KEY, JSON.stringify(appData));
+    if (!result.ok) {
+      storageAvailable = false;
+      console.error("Could not save Form & Flow data.", result.error);
       showToast("Your changes could not be saved in this browser.");
       return false;
     }
+    storageAvailable = true;
+    return true;
   }
   function applyTheme(theme) {
     const normalizedTheme = normalizeTheme(theme);
@@ -5242,8 +5483,13 @@ if (typeof document !== "undefined") {
     hideAccessibleModal(modal);
   }
   function dismissSetupModal() {
+    const previousSetupComplete = appData.setupComplete;
     appData.setupComplete = true;
-    saveData();
+    if (!saveData()) {
+      appData.setupComplete = previousSetupComplete;
+      showToast("Your setup choice could not be saved. Please try again.");
+      return;
+    }
     closeSetupModal();
   }
   function closeFitnessAssessment() {
@@ -5273,8 +5519,13 @@ if (typeof document !== "undefined") {
     showAccessibleModal(modal, $("#assessmentExperience"), dismissFitnessAssessment);
   }
   function dismissFitnessAssessment() {
+    const previousPromptDismissed = appData.assessmentPromptDismissed;
     appData.assessmentPromptDismissed = true;
-    saveData();
+    if (!saveData()) {
+      appData.assessmentPromptDismissed = previousPromptDismissed;
+      showToast("Your choice could not be saved. Please try again.");
+      return;
+    }
     closeFitnessAssessment();
     if (!appData.setupComplete) openSetupModal(true);
   }
@@ -5311,7 +5562,10 @@ if (typeof document !== "undefined") {
   $("#navigationLayout").addEventListener("change", () => {
     const previousLayout = appData.navigationLayout || "sidebar";
     applyNavigationLayout($("#navigationLayout").value);
-    if (!saveData()) applyNavigationLayout(previousLayout);
+    if (!saveData()) {
+      applyNavigationLayout(previousLayout);
+      showToast("Your navigation preference could not be saved.");
+    }
   });
   document.addEventListener("click", e => {
     if (window.innerWidth <= 800 && $("#sidebar").classList.contains("open")
@@ -5466,6 +5720,13 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    const previousSetup = {
+      preferences: appData.canonicalPreferences
+        ? JSON.parse(JSON.stringify(appData.canonicalPreferences))
+        : null,
+      setupComplete: appData.setupComplete,
+      dailyPlan: appData.dailyPlan
+    };
     Object.assign(appData, updateCanonicalPreferences(appData, {
       goal: chosenGoal,
       focus: chosenGoal,
@@ -5478,7 +5739,15 @@ if (typeof document !== "undefined") {
     }));
     appData.setupComplete = true;
     appData.dailyPlan = buildDailyPlan(appData.mode, appData.planFocus, { goal: appData.goal });
-    saveData();
+    if (!saveData()) {
+      if (previousSetup.preferences) {
+        Object.assign(appData, updateCanonicalPreferences(appData, previousSetup.preferences));
+      }
+      appData.setupComplete = previousSetup.setupComplete;
+      appData.dailyPlan = previousSetup.dailyPlan;
+      showToast("Your setup could not be saved. Please try again.");
+      return;
+    }
     syncTrainingProfile();
     setMode(appData.mode);
     refreshFutureScheduledTrainingPlanState(appData, saveData);
@@ -5488,11 +5757,23 @@ if (typeof document !== "undefined") {
     showBeginnerPlanReady();
   });
   function setMode(mode, persist = true) {
+    const previousPreferences = appData.canonicalPreferences
+      ? JSON.parse(JSON.stringify(appData.canonicalPreferences))
+      : null;
+    const previousDailyPlan = appData.dailyPlan;
     Object.assign(appData, updateCanonicalPreferences(appData, { location: mode }));
     appData.dailyPlan = buildDailyPlan(mode, appData.planFocus || "balanced", {
       goal: appData.goal || appData.planFocus || "balanced"
     });
-    if (persist) saveData();
+    if (persist && !saveData()) {
+      if (previousPreferences) {
+        Object.assign(appData, updateCanonicalPreferences(appData, previousPreferences));
+      }
+      appData.dailyPlan = previousDailyPlan;
+      showToast("Your workout location could not be saved.");
+      setMode(normalizeMode(previousPreferences?.location || appData.mode), false);
+      return;
+    }
     $$(".mode-option").forEach((button) => button.classList.toggle("selected", button.dataset.mode === mode));
     updateLevelProgressMeter();
     $("#heroTitle").innerHTML = mode === "home" ? "Build your<br/>foundation." : "Get comfortable<br/>with the gym.";
@@ -6451,9 +6732,20 @@ if (typeof document !== "undefined") {
   }
 
   function setPlanFocus(focus) {
+    const previousPreferences = appData.canonicalPreferences
+      ? JSON.parse(JSON.stringify(appData.canonicalPreferences))
+      : null;
+    const previousDailyPlan = appData.dailyPlan;
     Object.assign(appData, updateCanonicalPreferences(appData, { focus }));
     appData.dailyPlan = buildDailyPlan(appData.mode, appData.planFocus, { goal: appData.goal });
-    saveData();
+    if (!saveData()) {
+      if (previousPreferences) {
+        Object.assign(appData, updateCanonicalPreferences(appData, previousPreferences));
+      }
+      appData.dailyPlan = previousDailyPlan;
+      showToast("Your workout focus could not be saved.");
+      return;
+    }
     showBeginnerPlanReady();
     renderDailyPlan();
   }
@@ -6619,6 +6911,10 @@ if (typeof document !== "undefined") {
   }
 
   function handleDeleteWorkoutLog(logId, focusHistory = false, closeDetails = false) {
+    if (!storageAvailable) {
+      showToast("Storage is unavailable. This workout cannot be deleted.");
+      return false;
+    }
     if (!window.confirm("Delete this workout from history? This cannot be undone.")) return false;
     if (closeDetails) closeWorkoutDetailsModal(false);
     const result = deleteWorkoutLogFromState(appData, logId, saveData);
@@ -6992,7 +7288,7 @@ if (typeof document !== "undefined") {
     if (dashboardInsight) dashboardInsight.innerHTML = insightMarkup[0] || "";
     renderExerciseProgressPanel();
     if (exportHistoryButton) exportHistoryButton.disabled = false;
-    if (clearHistoryButton) clearHistoryButton.disabled = appData.logs.length === 0;
+    if (clearHistoryButton) clearHistoryButton.disabled = appData.logs.length === 0 || !storageAvailable;
     renderWorkoutHistory();
   }
 
@@ -7178,6 +7474,27 @@ if (typeof document !== "undefined") {
     return false;
   }
 
+  function finishCompletionSession(sessionId) {
+    if (!sessionId) return { success: false, draftCleared: false };
+    const previousSession = appData.activeWorkoutSession;
+    const sessionMatches = previousSession?.sessionId === sessionId;
+    if (sessionMatches) appData.activeWorkoutSession = null;
+
+    const draftCleared = clearCompletionDraftForSession(
+      sessionId,
+      "The workout session ended, but its temporary draft could not be cleared."
+    );
+
+    if (!sessionMatches) {
+      return { success: true, draftCleared };
+    }
+    if (!saveData()) {
+      appData.activeWorkoutSession = previousSession;
+      return { success: false, draftCleared };
+    }
+    return { success: true, draftCleared };
+  }
+
   function openLogModal(w = null, logId = null, guidedElapsedSeconds = null, scheduledSessionId = null) {
     const isWorkoutTemplate = Boolean(w && typeof w === "object" && !("date" in w)
       && typeof w.id === "string" && typeof w.title === "string");
@@ -7338,8 +7655,7 @@ if (typeof document !== "undefined") {
     let session = appData.activeWorkoutSession;
     if (!session) return;
     if (appData.logs.some((log) => log.sessionId === session.sessionId)) {
-      appData.activeWorkoutSession = null;
-      saveData();
+      finishCompletionSession(session.sessionId);
       return;
     }
     const workout = getActiveWorkoutTemplate(session);
@@ -7432,15 +7748,8 @@ if (typeof document !== "undefined") {
       closeLogModal();
       return;
     }
-    appData.activeWorkoutSession = null;
-    if (!saveData()) {
-      appData.activeWorkoutSession = activeSession;
-      return;
-    }
-    const draftCleared = clearCompletionDraftForSession(
-      activeSession.sessionId,
-      "The workout was discarded, but its temporary draft could not be cleared."
-    );
+    const result = finishCompletionSession(activeSession.sessionId);
+    if (!result.success) return;
     closeLogModal({ persistDraft: false });
     selectedWorkout = null;
     guidedWorkoutActive = false;
@@ -7448,11 +7757,12 @@ if (typeof document !== "undefined") {
     $("#timerStart").innerHTML = "▶ Start timer";
     updateTimer();
     persistActiveWorkoutTimerSnapshot(false, timerRemainingMs);
-    if (draftCleared) showToast("Completed workout discarded.");
+    if (result.draftCleared) showToast("Completed workout discarded.");
   }
 
   function openClearHistoryModal() {
     const modal = $("#clearHistoryModal");
+    $("#confirmClearHistory").disabled = !storageAvailable;
     showAccessibleModal(modal, $("#cancelClearHistory"), closeClearHistoryModal);
   }
 
@@ -7462,7 +7772,12 @@ if (typeof document !== "undefined") {
   }
 
   function exportWorkoutHistory() {
-    const content = buildCompleteDataExport(appData);
+    const draftRead = readCompletionFormDraft(getCompletionDraftStorage());
+    const content = buildCompleteDataExport(
+      appData,
+      new Date().toISOString(),
+      draftRead.draft
+    );
 
     try {
       const blob = new Blob([JSON.stringify(content, null, 2)], { type: "application/json" });
@@ -7481,7 +7796,63 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function closeImportBackupModal() {
+    pendingImportBackup = null;
+    $("#confirmImportBackup").disabled = true;
+    hideAccessibleModal($("#importBackupModal"));
+  }
+
+  $("#importHistory").addEventListener("click", () => {
+    if (!storageAvailable) {
+      showToast("Storage is unavailable. A backup cannot be imported.");
+      return;
+    }
+    $("#importHistoryFile").value = "";
+    $("#importHistoryFile").click();
+  });
+  $("#importHistoryFile").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const validation = validateImportedGymBuddyBackup(text);
+      if (!validation.ok) {
+        showToast(validation.error);
+        return;
+      }
+      pendingImportBackup = text;
+      $("#importBackupPreview").textContent =
+        `This backup contains ${validation.preview.workoutLogCount} workout logs and `
+        + `${validation.preview.draftCount} completion draft.`
+        + " Importing replaces this browser's current Gym Buddy data.";
+      $("#confirmImportBackup").disabled = false;
+      showAccessibleModal($("#importBackupModal"), $("#cancelImportBackup"), closeImportBackupModal);
+    } catch {
+      showToast("The selected backup could not be read.");
+    }
+  });
+  $("#closeImportBackup").addEventListener("click", closeImportBackupModal);
+  $("#cancelImportBackup").addEventListener("click", closeImportBackupModal);
+  $("#importBackupModal").addEventListener("click", (event) => {
+    if (event.target === $("#importBackupModal")) closeImportBackupModal();
+  });
+  $("#confirmImportBackup").addEventListener("click", () => {
+    if (!pendingImportBackup) return;
+    const result = applyImportedGymBuddyBackup(pendingImportBackup);
+    if (!result.success) {
+      showToast(result.error);
+      return;
+    }
+    closeImportBackupModal();
+    showToast("Backup imported.");
+    window.location.reload();
+  });
+
   function clearWorkoutHistory() {
+    if (!storageAvailable) {
+      showToast("Storage is unavailable. Workout history cannot be cleared.");
+      return;
+    }
     const result = clearWorkoutHistoryState(appData, saveData);
     if (!result.success) {
       renderProgress({ preserveTrainingPlan: true });
@@ -7505,16 +7876,27 @@ if (typeof document !== "undefined") {
   $("#closeClearHistory").addEventListener("click", closeClearHistoryModal);
   $("#cancelClearHistory").addEventListener("click", closeClearHistoryModal);
   $("#confirmClearHistory").addEventListener("click", clearWorkoutHistory);
+  window.addEventListener("storage", (event) => {
+    if (event.key !== STORE_KEY && event.key !== COMPLETION_DRAFT_KEY) return;
+    $("#storageConflictBanner").hidden = false;
+  });
+  $("#reloadStorageConflict").addEventListener("click", () => window.location.reload());
   $("#clearHistoryModal").addEventListener("click", (event) => {
     if (event.target === $("#clearHistoryModal")) closeClearHistoryModal();
   });
   document.addEventListener("click", (event) => {
     const levelPlanButton = event.target.closest("[data-level-plan]");
     if (levelPlanButton) {
+      const previousPreferences = appData.canonicalPreferences
+        ? JSON.parse(JSON.stringify(appData.canonicalPreferences))
+        : null;
       Object.assign(appData, updateCanonicalPreferences(appData, { level: levelPlanButton.dataset.levelPlan }));
       if (saveData()) {
         const refreshedPlan = refreshFutureScheduledTrainingPlanState(appData, saveData);
         if (!refreshedPlan.success) showToast("Your level was saved, but upcoming workout lengths could not be refreshed.");
+      } else if (previousPreferences) {
+        Object.assign(appData, updateCanonicalPreferences(appData, previousPreferences));
+        showToast("Your training level could not be saved.");
       }
       renderBeginnerPage();
       renderProgress();
@@ -7524,8 +7906,17 @@ if (typeof document !== "undefined") {
 
     const acceptLevelSuggestion = event.target.closest("[data-accept-level-suggestion]");
     if (acceptLevelSuggestion) {
+      const previousPreferences = appData.canonicalPreferences
+        ? JSON.parse(JSON.stringify(appData.canonicalPreferences))
+        : null;
       Object.assign(appData, updateCanonicalPreferences(appData, { level: acceptLevelSuggestion.dataset.acceptLevelSuggestion }));
-      if (!saveData()) return;
+      if (!saveData()) {
+        if (previousPreferences) {
+          Object.assign(appData, updateCanonicalPreferences(appData, previousPreferences));
+        }
+        showToast("Your training level could not be saved.");
+        return;
+      }
       const refreshedPlan = refreshFutureScheduledTrainingPlanState(appData, saveData);
       if (!refreshedPlan.success) showToast("Your level was saved, but upcoming workout lengths could not be refreshed.");
       renderBeginnerPage();
@@ -7543,8 +7934,13 @@ if (typeof document !== "undefined") {
 
     const refreshButton = event.target.closest("[data-generate-plan]");
     if (refreshButton) {
+      const previousDailyPlan = appData.dailyPlan;
       appData.dailyPlan = buildDailyPlan(appData.mode, appData.planFocus || "balanced", { goal: appData.goal || appData.planFocus || "balanced" });
-      saveData();
+      if (!saveData()) {
+        appData.dailyPlan = previousDailyPlan;
+        showToast("The fresh plan could not be saved.");
+        return;
+      }
       renderDailyPlan();
       showToast("Fresh plan ready.");
       return;
@@ -7753,10 +8149,7 @@ if (typeof document !== "undefined") {
     if (!result.success) {
       if (completedSessionToClear) appData.activeWorkoutSession = completedSessionToClear;
       if (result.error === "duplicate-session") {
-        if (completedSessionToClear) {
-          appData.activeWorkoutSession = null;
-          if (!saveData()) appData.activeWorkoutSession = completedSessionToClear;
-        }
+        if (completedSessionToClear) finishCompletionSession(completedSessionToClear.sessionId);
         showToast("This workout session has already been saved.");
         closeLogModal();
       } else if (result.error === "missing-log") {
@@ -7779,12 +8172,7 @@ if (typeof document !== "undefined") {
       renderProgress();
       return;
     }
-    if (completedSessionToClear) {
-      clearCompletionDraftForSession(
-        completedSessionToClear.sessionId,
-        "The workout was saved, but its temporary draft could not be cleared."
-      );
-    }
+    if (completedSessionToClear) finishCompletionSession(completedSessionToClear.sessionId);
     closeLogModal({ persistDraft: false });
     renderProgress();
     renderDailyPlan();

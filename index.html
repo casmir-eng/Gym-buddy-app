@@ -10,6 +10,10 @@
 </head>
 
 <body>
+  <div class="storage-conflict-banner" id="storageConflictBanner" role="status" aria-live="polite" hidden>
+    <span>Another tab changed your Gym Buddy data.</span>
+    <button type="button" class="secondary-button compact" id="reloadStorageConflict">Reload</button>
+  </div>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <a class="brand" href="#dashboard" data-page="dashboard" aria-label="Gym Buddy home">
@@ -406,6 +410,8 @@
           </div>
           <div class="history-tool-actions">
             <button type="button" class="secondary-button compact" id="exportHistory">Export complete backup</button>
+            <button type="button" class="secondary-button compact" id="importHistory">Import backup</button>
+            <input type="file" id="importHistoryFile" accept="application/json,.json" hidden />
             <button type="button" class="history-clear-button" id="clearHistory">Clear workout logs</button>
           </div>
         </div>
@@ -896,6 +902,23 @@
           placeholder="Search exercises..." autocomplete="off" /></label>
       <div id="tutorialList" class="tutorial-list tutorial-library-list"></div>
       <p class="tutorial-empty" id="tutorialEmptyState" hidden>No tutorials match your search.</p>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="importBackupModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importBackupTitle" tabindex="-1"
+      aria-describedby="importBackupPreview">
+      <div class="modal-top">
+        <div>
+          <p class="eyebrow">RESTORE DATA</p>
+          <h2 id="importBackupTitle">Import Gym Buddy backup?</h2>
+        </div>
+        <button class="icon-button" id="closeImportBackup" type="button" aria-label="Cancel backup import">×</button>
+      </div>
+      <p class="clear-history-description" id="importBackupPreview">Choose a valid backup to preview it.</p>
+      <div class="modal-actions">
+        <button type="button" class="secondary-button" id="cancelImportBackup">Cancel</button>
+        <button type="button" class="primary-button" id="confirmImportBackup" disabled>Replace and import</button>
+      </div>
     </div>
   </div>
   <div class="modal-backdrop" id="clearHistoryModal" aria-hidden="true">

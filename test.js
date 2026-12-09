@@ -3,12 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const MAIN_SCHEMA_VERSION = 4;
+
 const { normalizeLocation, normalizeMode, normalizeTheme, normalizeCanonicalPreferences, createCanonicalPreferences,
 getDefaultTrainingDays, getSessionLengthOptions, getDefaultSessionLength,
 resolveEquipmentInventorySelection, updateCanonicalPreferences,
 normalizeEquipmentName, normalizeEquipmentInventory, hasEquipment, checkRequiredEquipment,
 evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     isValidDateKey, normalizeWorkoutExercises, getWorkoutLogExercises, normalizeWorkoutLog, normalizeWorkoutLogs,
+    migrateAppData,
     getFilteredWorkoutLogs, getWorkoutHistoryViewState,
     getWorkoutHistoryDetails, getWorkoutHistoryExerciseSummary,
     getCanonicalWorkoutLogs, validateWorkoutLog, getStats, calculateStreak, getLevelChangeSuggestion,
@@ -25,7 +28,8 @@ evaluateExerciseEquipmentCompatibility, evaluateWorkoutEquipmentCompatibility,
     getDashboardWorkoutSelection,
     getTrainingPlanWeekSessions, completeTrainingPlanSession, reopenTrainingPlanSession,
     commitWorkoutLogToState, deleteWorkoutLogFromState, reopenSessionsForDeletedLogs,
-    archiveWorkoutActivity, clearWorkoutHistoryState, buildCompleteDataExport, getWorkoutActivityRecords,
+    archiveWorkoutActivity, clearWorkoutHistoryState, buildCompleteDataExport,
+    validateImportedGymBuddyBackup, applyImportedGymBuddyBackup, safeStorage, getWorkoutActivityRecords,
     analyzeWorkoutPattern,
     getMissedTrainingSessions, markPastTrainingSessionsMissed, findNextAvailablePreferredTrainingDate,
     markMissedTrainingSessionsInState, getMissedSessionRescheduleRecommendation,
@@ -3065,7 +3069,7 @@ assert.match(modalManagerSource[1], /!event\.shiftKey && document\.activeElement
 assert.match(modalManagerSource[1], /opener\.focus\(\)/,
     'Closing a modal should restore focus to its opener.');
 const dialogMarkup = [...setupMarkup.matchAll(/<div[^>]*role="dialog"[^>]*>/g)].map(([tag]) => tag);
-assert.equal(dialogMarkup.length, 7, 'The existing dialogs and workout details dialog remain present.');
+assert.equal(dialogMarkup.length, 8, 'The existing dialogs, workout details, and backup import dialog remain present.');
 assert.ok(dialogMarkup.every((tag) => /tabindex="-1"/.test(tag)),
     'Every dialog can receive focus when it has no visible controls.');
 assert.match(scriptSource, /showAccessibleModal\(modal, \$\("#assessmentExperience"\), dismissFitnessAssessment\)/,
@@ -3162,7 +3166,7 @@ assert.match(clearHistoryFiltersSource[1], /historyFeelingFilter"\)\.value = "al
 assert.match(clearHistoryFiltersSource[1], /historySortOrder"\)\.value = "newest"/);
 assert.match(scriptSource, /getStats\(appData\.logs, new Date\(\), appData\.archivedActivity\)/,
     'Statistics continue to use all stored logs rather than the filtered history view.');
-assert.match(scriptSource, /function exportWorkoutHistory\(\) \{\s*const content = buildCompleteDataExport\(appData\)/,
+assert.match(scriptSource, /function exportWorkoutHistory\(\) \{\s*const draftRead = readCompletionFormDraft\(getCompletionDraftStorage\(\)\)[\s\S]*?buildCompleteDataExport\(\s*appData[\s\S]*?draftRead\.draft/,
     'Export continues to include the full application data, independent of history filters.');
 assert.match(styleSource, /\n@media\(max-width:800px\) \{\s*\.log-panel \.table-wrap\s*\{\s*display:\s*none !important\s*\}\s*\.history-cards:not\(:empty\)\s*\{\s*display:\s*grid/);
 assert.match(styleSource, /@media\(max-width:560px\) \{[\s\S]*?\.history-cards:not\(:empty\)\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
@@ -3387,16 +3391,34 @@ assert.match(addLogExerciseHandler[1], /list\.append\(createLogExerciseRow\(\)\)
     'Adding an exercise persists the updated draft row list.');
 assert.match(scriptSource, /\$\("#logForm"\)\.addEventListener\("input", \(\) => \{\s*setLogValidationMessage\(\);\s*saveCompletionFormDraft\(\);[\s\S]*?\$\("#logForm"\)\.addEventListener\("change", \(\) => \{\s*setLogValidationMessage\(\);\s*saveCompletionFormDraft\(\);/,
     'Editing workout fields or exercise values persists the current draft.');
+assert.match(scriptSource, /function dismissSetupModal\(\)[\s\S]*?previousSetupComplete[\s\S]*?if \(!saveData\(\)\)[\s\S]*?appData\.setupComplete = previousSetupComplete/,
+    'Dismissing setup keeps the setup state unchanged when saving fails.');
+assert.match(scriptSource, /function dismissFitnessAssessment\(\)[\s\S]*?previousPromptDismissed[\s\S]*?if \(!saveData\(\)\)[\s\S]*?appData\.assessmentPromptDismissed = previousPromptDismissed/,
+    'Dismissing an assessment keeps the prompt state unchanged when saving fails.');
+assert.match(scriptSource, /\$\("#setupForm"\)\.addEventListener\("submit"[\s\S]*?previousSetup[\s\S]*?if \(!saveData\(\)\)[\s\S]*?appData\.setupComplete = previousSetup\.setupComplete/,
+    'Setup submission rolls back setup preferences when persistence fails.');
+assert.match(scriptSource, /function setMode\(mode, persist = true\)[\s\S]*?if \(persist && !saveData\(\)\)[\s\S]*?previousPreferences[\s\S]*?previousDailyPlan/,
+    'Location changes roll back preferences and daily plans when persistence fails.');
+assert.match(scriptSource, /function setPlanFocus\(focus\)[\s\S]*?previousPreferences[\s\S]*?if \(!saveData\(\)\)[\s\S]*?appData\.dailyPlan = previousDailyPlan/,
+    'Changing workout focus rolls back both preferences and the generated plan when saving fails.');
 assert.match(scriptSource, /function openLogModal[\s\S]*?completionDraftSessionId = completedSessionMatches \? activeSession\.sessionId : null[\s\S]*?if \(completionDraftSessionId\) restoreCompletionFormDraft\(completionDraftSessionId\)/,
     'Draft restoration is limited to the matching completed active workout session.');
 const completionDraftSubmitHandler = scriptSource.match(/\$\("#logForm"\)\.addEventListener\("submit", \(event\) => \{([\s\S]*?)\n  \}\);/);
 assert.ok(completionDraftSubmitHandler, 'The workout form keeps its existing submit handler.');
-assert.match(completionDraftSubmitHandler[1], /if \(completedSessionToClear\) \{\s*clearCompletionDraftForSession\(\s*completedSessionToClear\.sessionId[\s\S]*?closeLogModal\(\{ persistDraft: false \}\)/,
+assert.match(completionDraftSubmitHandler[1], /if \(completedSessionToClear\) finishCompletionSession\(completedSessionToClear\.sessionId\)[\s\S]*?closeLogModal\(\{ persistDraft: false \}\)/,
     'A successful completion save clears only its matching draft and does not recreate it on close.');
+assert.match(completionDraftSubmitHandler[1], /if \(result\.error === "duplicate-session"\)[\s\S]*?finishCompletionSession\(completedSessionToClear\.sessionId\)/,
+    'A duplicate-session save uses the shared completion-ending cleanup path.');
 const discardCompletedSessionSource = scriptSource.match(/function discardCompletedWorkoutSession\(\) \{([\s\S]*?)\n  \}\n\n  function openClearHistoryModal/);
 assert.ok(discardCompletedSessionSource, 'Completed-session discard uses its dedicated handler.');
-assert.match(discardCompletedSessionSource[1], /if \(!saveData\(\)\) \{\s*appData\.activeWorkoutSession = activeSession;\s*return;\s*\}[\s\S]*?clearCompletionDraftForSession\(\s*activeSession\.sessionId[\s\S]*?closeLogModal\(\{ persistDraft: false \}\)/,
-    'Explicit discard clears the matching draft only after the completed session is removed successfully.');
+assert.match(discardCompletedSessionSource[1], /const result = finishCompletionSession\(activeSession\.sessionId\)[\s\S]*?if \(!result\.success\) return;/,
+    'Explicit discard uses shared cleanup and stays open when ending the session cannot be saved.');
+assert.match(scriptSource, /function finishCompletionSession\(sessionId\)/,
+    'The shared completion-ending function is available.');
+assert.match(scriptSource, /const sessionMatches = previousSession\?\.sessionId === sessionId[\s\S]*?clearCompletionDraftForSession[\s\S]*?saveData\(\)/,
+    'The shared completion-ending function clears the matching draft and active session through one path.');
+assert.match(scriptSource, /if \(appData\.logs\.some\(\(log\) => log\.sessionId === session\.sessionId\)\)[\s\S]*?finishCompletionSession\(session\.sessionId\)/,
+    'Refresh restoration clears a completed session when its log already exists.');
 const completionDraftStorageKey = 'formFlowGymBuddy_completionDraft_v1';
 assert.match(scriptSource, /const STORE_KEY = "formFlowGymBuddy_v1"/,
     'Completion drafts do not replace the existing application storage key.');
@@ -3500,6 +3522,78 @@ assert.equal(clearCompletionFormDraft(completionDraftStorage, 'different-session
     'Discarding another session cannot clear this session’s draft.');
 assert.equal(readCompletionFormDraft(completionDraftStorage).draft.sessionId, completionDraft.sessionId,
     'An ordinary close or mismatched discard retains the untouched draft.');
+const safeStorageBehaviorMap = new Map();
+const safeStorageBehavior = {
+    getItem(key) { return safeStorageBehaviorMap.has(key) ? safeStorageBehaviorMap.get(key) : null; },
+    setItem(key, value) { safeStorageBehaviorMap.set(key, String(value)); },
+    removeItem(key) { safeStorageBehaviorMap.delete(key); }
+};
+assert.equal(safeStorage.check(safeStorageBehavior).ok, true);
+const corruptedJson = safeStorage.parseJson('{bad json');
+assert.equal(corruptedJson.ok, false);
+assert.equal(corruptedJson.corrupted, true);
+assert.equal(corruptedJson.rawValue, '{bad json',
+    'Corrupted JSON is reported with the raw value available for recovery.');
+assert.equal(safeStorage.set('quota-test', 'value', {
+    setItem() { throw new DOMException('Quota exceeded', 'QuotaExceededError'); }
+}).ok, false, 'Quota-style storage failures are reported instead of throwing.');
+assert.equal(safeStorage.get('read-test', {
+    getItem() { throw new DOMException('Blocked', 'SecurityError'); }
+}).ok, false, 'Private-mode or security failures are reported safely.');
+const corruptMainRead = safeStorage.parseJson('{broken-main');
+const corruptMainBackup = safeStorage.backupCorrupted('formFlowGymBuddy_v1', corruptMainRead.rawValue, safeStorageBehavior);
+assert.equal(corruptMainBackup.ok, true);
+assert.equal(safeStorageBehaviorMap.get('formFlowGymBuddy_v1_corruptedBackup'), '{broken-main',
+    'Corrupted main storage preserves the original raw value.');
+const importData = {
+    schemaVersion: 4,
+    logs: [{ id: 1, name: 'Imported workout', duration: 20, date: '2026-12-01', location: 'home' }],
+    trainingPlan: { version: 2, weekStarts: [], sessions: [] },
+    activeWorkoutSession: null
+};
+const importedDraft = { ...completionDraft, sessionId: 'imported-draft-session' };
+const importBackup = buildCompleteDataExport(importData, '2026-12-09T12:00:00.000Z', importedDraft);
+const importValidation = validateImportedGymBuddyBackup(importBackup);
+assert.equal(importValidation.ok, true);
+assert.equal(importValidation.preview.workoutLogCount, 1);
+assert.equal(importValidation.preview.draftCount, 1);
+assert.equal(validateImportedGymBuddyBackup({ format: 'not-gym-buddy', data: {} }).ok, false,
+    'Invalid backup envelopes are rejected before any storage change.');
+assert.equal(validateImportedGymBuddyBackup({
+    format: 'gym-buddy-complete-backup',
+    data: { schemaVersion: MAIN_SCHEMA_VERSION, logs: 'not-a-list' }
+}).ok, false, 'Invalid workout history is rejected before import.');
+const importStorageMap = new Map([
+    ['formFlowGymBuddy_v1', JSON.stringify({ schemaVersion: 4, logs: [{ id: 99, name: 'Existing', duration: 10, date: '2026-12-01' }] })]
+]);
+const importStorage = {
+    getItem(key) { return importStorageMap.has(key) ? importStorageMap.get(key) : null; },
+    setItem(key, value) { importStorageMap.set(key, String(value)); },
+    removeItem(key) { importStorageMap.delete(key); }
+};
+const originalImportRaw = importStorageMap.get('formFlowGymBuddy_v1');
+const importResult = applyImportedGymBuddyBackup(importBackup, importStorage);
+assert.equal(importResult.success, true);
+assert.equal(JSON.parse(importStorageMap.get('formFlowGymBuddy_v1')).logs[0].name, 'Imported workout');
+assert.equal(JSON.parse(importStorageMap.get('formFlowGymBuddy_v1')).schemaVersion, 4);
+assert.equal([...importStorageMap.keys()].some((key) => key.startsWith('formFlowGymBuddy_v1_importBackup_')), true,
+    'A successful import backs up the current main data.');
+assert.equal(readCompletionFormDraft(importStorage).draft.sessionId, 'imported-draft-session');
+const failedImportStorageMap = new Map([['formFlowGymBuddy_v1', originalImportRaw]]);
+const failedImportStorage = {
+    getItem(key) { return failedImportStorageMap.has(key) ? failedImportStorageMap.get(key) : null; },
+    setItem(key, value) {
+        if (key === 'formFlowGymBuddy_completionDraft_v1') throw new Error('Draft write failed');
+        failedImportStorageMap.set(key, String(value));
+    },
+    removeItem(key) { failedImportStorageMap.delete(key); }
+};
+const failedImportResult = applyImportedGymBuddyBackup(importBackup, failedImportStorage);
+assert.equal(failedImportResult.success, false);
+assert.equal(failedImportStorageMap.get('formFlowGymBuddy_v1'), originalImportRaw,
+    'A failed import restores the original main value without partial replacement.');
+assert.match(scriptSource, /window\.addEventListener\("storage", \(event\)[\s\S]*?storageConflictBanner"\)\.hidden = false/,
+    'Another tab changing the main or draft key shows the conflict banner.');
 for (const malformedValue of [
     '{invalid json',
     JSON.stringify({ ...completionDraft, version: 0 }),
@@ -3568,7 +3662,28 @@ assert.deepEqual(Array.from(loadedLegacyData.archivedActivity), [],
     'Legacy saved data without an activity archive loads with an empty archive.');
 assert.equal(loadedLegacyData.activeWorkoutSession, null,
     'Legacy saved data without an active workout remains compatible.');
-assert.deepEqual(localStorageWrites, [], 'Loading legacy preferences does not write to LocalStorage.');
+assert.equal(loadedLegacyData.schemaVersion, 4,
+    'Legacy app data is upgraded to the main schema version on load.');
+assert.deepEqual(localStorageWrites.map((entry) => entry.key),
+    ['formFlowGymBuddy_v1_preMigrationBackup', 'formFlowGymBuddy_v1'],
+    'Legacy app data is backed up before migration and the migrated value is persisted.');
+assert.deepEqual(JSON.parse(localStorageWrites[0].value), legacyStoredData,
+    'The migration backup preserves the original unversioned data.');
+const unversionedMigration = migrateAppData({
+    goal: 'strength',
+    mode: 'gym',
+    planLevel: 'intermediate',
+    trainingDays: [1, 3, 5],
+    logs: [{ id: 1, name: 'Legacy strength', duration: 20, date: '2026-12-01', location: 'gym' }],
+    activeWorkoutSession: null,
+    trainingPlan: null
+});
+assert.equal(unversionedMigration.schemaVersion, 4,
+    'Unversioned app data advances through the numbered migration steps.');
+assert.equal(unversionedMigration.canonicalPreferences.level, 'intermediate');
+assert.equal(unversionedMigration.canonicalPreferences.location, 'gym');
+assert.equal(unversionedMigration.logs.length, 1);
+assert.equal(unversionedMigration.trainingPlan.version, 2);
 const persistedActiveWorkoutSession = {
     sessionId: 'active-session-refresh',
     workoutId: 'home-cardio',
@@ -3593,7 +3708,7 @@ const activeWorkoutStorageContext = vm.createContext({
     localStorage: {
         getItem(key) {
             assert.equal(key, 'formFlowGymBuddy_v1');
-            return JSON.stringify({ activeWorkoutSession: persistedActiveWorkoutSession });
+            return JSON.stringify({ schemaVersion: 4, activeWorkoutSession: persistedActiveWorkoutSession });
         },
         setItem() {
             throw new Error('Restoring an active workout must not write to LocalStorage.');
@@ -3615,7 +3730,7 @@ const inventoryStorageContext = vm.createContext({
     localStorage: {
         getItem(key) {
             assert.equal(key, 'formFlowGymBuddy_v1');
-            return JSON.stringify(serializedInventoryState);
+            return JSON.stringify({ ...serializedInventoryState, schemaVersion: 4 });
         },
         setItem() {
             throw new Error('Loading inventory preferences must not write to LocalStorage.');
@@ -3643,7 +3758,7 @@ const emptyInventoryStorageContext = vm.createContext({
     module: { exports: {} },
     localStorage: {
         getItem() {
-            return JSON.stringify(emptyInventoryState);
+            return JSON.stringify({ ...emptyInventoryState, schemaVersion: 4 });
         },
         setItem() {
             throw new Error('Loading an empty equipment inventory must not write to LocalStorage.');
